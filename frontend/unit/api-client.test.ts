@@ -87,8 +87,9 @@ describe("api client", () => {
     }
   });
 
-  it("refreshes staff access token once on 401", async () => {
-    tokenStore.setStaffTokens("old-access", "refresh-token");
+  it("refreshes staff access token once on 401 via BFF cookies", async () => {
+    tokenStore.setStaffTokens("old-access", "stale-refresh");
+    vi.stubGlobal("document", { cookie: "ccf_csrf=csrf-tok-1" });
 
     fetchMock
       .mockResolvedValueOnce(
@@ -125,10 +126,66 @@ describe("api client", () => {
 
     expect(data).toEqual({ items: [] });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/api/bff/auth/refresh");
     expect(tokenStore.getStaffAccessToken()).toBe("new-access");
     expect(tokenStore.getStaffRefreshToken()).toBe("new-refresh");
     const lastInit = fetchMock.mock.calls[2][1];
     expect(lastInit.headers.Authorization).toBe("Bearer new-access");
+  });
+
+  it("dedupes concurrent staff refresh attempts on parallel 401s", async () => {
+    tokenStore.setStaffTokens("old-access", "stale-refresh");
+    vi.stubGlobal("document", { cookie: "ccf_csrf=csrf-tok-1" });
+
+    let refreshResolvers = 0;
+    let sessionsHits = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/bff/auth/refresh")) {
+        refreshResolvers += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return new Response(
+          JSON.stringify({
+            access_token: "shared-access",
+            refresh_token: "shared-refresh",
+            token_type: "bearer",
+            expires_in: 900,
+            user: {
+              id: "1",
+              full_name: "Coach",
+              email: "c@example.com",
+              is_active: true,
+              roles: ["coach"],
+              permissions: [],
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/v1/sessions")) {
+        sessionsHits += 1;
+        // First wave of concurrent calls still use the expired access token.
+        if (sessionsHits <= 2) {
+          return new Response(JSON.stringify({ detail: "expired" }), {
+            status: 401,
+          });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const [a, b] = await Promise.all([
+      apiRequest("/api/v1/sessions", { auth: "staff" }),
+      apiRequest("/api/v1/sessions", { auth: "staff" }),
+    ]);
+
+    expect(a).toEqual({ items: [] });
+    expect(b).toEqual({ items: [] });
+    expect(refreshResolvers).toBe(1);
+    expect(tokenStore.getStaffAccessToken()).toBe("shared-access");
   });
 
   it("sends FormData without forcing JSON content-type", async () => {

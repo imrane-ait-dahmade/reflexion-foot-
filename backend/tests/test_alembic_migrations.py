@@ -94,10 +94,7 @@ def isolated_postgres_url() -> Iterator[str]:
         capture_output=True,
         text=True,
     )
-    url = (
-        f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}"
-        f"@127.0.0.1:{port}/{PG_DB}"
-    )
+    url = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@127.0.0.1:{port}/{PG_DB}"
     try:
         _wait_pg(url)
         yield url

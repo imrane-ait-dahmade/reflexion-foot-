@@ -7,7 +7,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.modules.exercise_configuration.domain.types import Difficulty
 
 SessionStatusValue = Literal["draft", "in_progress", "completed", "cancelled"]
 SessionPlayerStatusValue = Literal["joined", "in_progress", "completed", "withdrawn"]
@@ -29,7 +31,21 @@ class SessionExerciseResponse(BaseModel):
     id: uuid.UUID
     cognitive_test_id: uuid.UUID
     display_order: int
+    configuration: SessionExerciseConfigurationResponse | None = None
     cognitive_test: CognitiveTestResponse | None = None
+
+
+class SessionExerciseConfigurationResponse(BaseModel):
+    slug: str
+    schema_version: int
+    exercise_version: str
+    scoring_version: str
+    difficulty: Difficulty
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    configuration_hash: str
+    resolved_at: datetime | None = None
+
+    model_config = {"extra": "ignore"}
 
 
 class SessionParticipantProgress(BaseModel):
@@ -70,15 +86,21 @@ class SessionListResponse(BaseModel):
 
 class CreateSessionRequest(BaseModel):
     player_ids: list[uuid.UUID] = Field(min_length=1)
-    exercise_ids: list[uuid.UUID] = Field(min_length=1)
+    exercise_ids: list[uuid.UUID] | None = Field(default=None, min_length=1)
+    exercises: list[ConfiguredSessionExerciseRequest] | None = Field(default=None, min_length=1)
     team_id: uuid.UUID | None = None
 
-    @field_validator("player_ids", "exercise_ids")
+    @field_validator("player_ids")
     @classmethod
     def unique_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
         if len(value) != len(set(value)):
             raise ValueError("Duplicate ids are not allowed")
         return value
+
+    @model_validator(mode="after")
+    def validate_exercise_payload(self) -> CreateSessionRequest:
+        _validate_exercise_payload(self.exercise_ids, self.exercises)
+        return self
 
 
 class AddSessionPlayersRequest(BaseModel):
@@ -93,14 +115,39 @@ class AddSessionPlayersRequest(BaseModel):
 
 
 class ReplaceSessionExercisesRequest(BaseModel):
-    exercise_ids: list[uuid.UUID] = Field(min_length=1)
+    exercise_ids: list[uuid.UUID] | None = Field(default=None, min_length=1)
+    exercises: list[ConfiguredSessionExerciseRequest] | None = Field(default=None, min_length=1)
 
-    @field_validator("exercise_ids")
-    @classmethod
-    def unique_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        if len(value) != len(set(value)):
+    @model_validator(mode="after")
+    def validate_exercise_payload(self) -> ReplaceSessionExercisesRequest:
+        _validate_exercise_payload(self.exercise_ids, self.exercises)
+        return self
+
+
+class ConfiguredSessionExerciseRequest(BaseModel):
+    cognitive_test_id: uuid.UUID
+    difficulty: Difficulty
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+    model_config = {"extra": "forbid"}
+
+
+def _validate_exercise_payload(
+    exercise_ids: list[uuid.UUID] | None,
+    exercises: list[ConfiguredSessionExerciseRequest] | None,
+) -> None:
+    if exercise_ids and exercises:
+        raise ValueError("Provide either exercise_ids or exercises, not both")
+    if not exercise_ids and not exercises:
+        raise ValueError("One of exercise_ids or exercises is required")
+    if exercise_ids:
+        if len(exercise_ids) != len(set(exercise_ids)):
             raise ValueError("Duplicate ids are not allowed")
-        return value
+        return
+    assert exercises is not None
+    configured_ids = [exercise.cognitive_test_id for exercise in exercises]
+    if len(configured_ids) != len(set(configured_ids)):
+        raise ValueError("Duplicate cognitive_test_id values are not allowed")
 
 
 class PlayerJoinRequest(BaseModel):
@@ -124,6 +171,7 @@ class PlayerExerciseProgressItem(BaseModel):
     display_order: int
     slug: str
     name: str
+    configuration: SessionExerciseConfigurationResponse | None = None
     attempt_status: AttemptStatusValue | None = None
     completed: bool = False
 
@@ -152,6 +200,7 @@ class SessionDashboardExercise(BaseModel):
     display_order: int
     slug: str
     name: str
+    configuration: SessionExerciseConfigurationResponse | None = None
 
 
 class SessionDashboardPlayer(BaseModel):

@@ -2,15 +2,50 @@
 
 from __future__ import annotations
 
+import pytest
+
+from app.core.exceptions import ValidationError
+from app.modules.cognitive_engines import digit_memory, dual_target
+from app.modules.cognitive_engines.application.digit_configuration import (
+    resolve_digit_memory_configuration,
+)
 from app.modules.cognitive_engines.challenge_token import (
     read_challenge,
     sign_challenge,
     unit_float,
 )
-from app.modules.cognitive_engines import digit_memory, dual_target
-from app.modules.cognitive_engines.digit_memory import DIGIT_VISIBLE_MS
+from app.modules.cognitive_engines.digit_memory import DIGIT_LEVELS, DIGIT_VISIBLE_MS
+from app.modules.exercise_configuration import Difficulty, resolve_configuration
 
 SECRET = "x" * 48
+SESSION_PLAYER = "11111111-1111-4111-8111-111111111111"
+SESSION = "22222222-2222-4222-8222-222222222222"
+SESSION_EXERCISE = "33333333-3333-4333-8333-333333333333"
+
+
+def _medium_config():
+    resolved = resolve_configuration("digit-memory", Difficulty.MEDIUM)
+    return {
+        "levels": tuple(resolved.parameters["levels"]),
+        "visible_ms": int(resolved.parameters["visible_ms"]),
+        "configuration_hash": resolved.configuration_hash,
+    }
+
+
+def _begin(**overrides):
+    medium = _medium_config()
+    params = {
+        "session_player_id": SESSION_PLAYER,
+        "session_id": SESSION,
+        "session_exercise_id": SESSION_EXERCISE,
+        "now_ms": 1_000_000,
+        "secret": SECRET,
+        "levels": medium["levels"],
+        "visible_ms": medium["visible_ms"],
+        "configuration_hash": medium["configuration_hash"],
+    }
+    params.update(overrides)
+    return digit_memory.begin_digit_attempt(**params)
 
 
 def test_challenge_token_roundtrip() -> None:
@@ -30,20 +65,14 @@ def test_unit_float_deterministic() -> None:
 
 
 def test_digit_memory_full_ladder_then_finish() -> None:
-    begun = digit_memory.begin_digit_attempt(
-        session_player_id="sp-1",
-        session_id="sess-1",
-        now_ms=1_000_000,
-        secret=SECRET,
-    )
+    begun = _begin()
     token = begun["token"]
     assert begun["level"] == 1
     assert begun["length"] == 3
 
     clock = 1_000_000
-    # Complete all levels exactly.
-    for expected_level in range(1, len(digit_memory.DIGIT_LEVELS) + 1):
-        length = digit_memory.digit_length(expected_level)
+    for expected_level in range(1, len(DIGIT_LEVELS) + 1):
+        length = digit_memory.digit_length(expected_level, DIGIT_LEVELS)
         assert length is not None
         for _ in range(length):
             clock += DIGIT_VISIBLE_MS + 50
@@ -52,26 +81,23 @@ def test_digit_memory_full_ladder_then_finish() -> None:
             token = revealed["token"]
         payload = read_challenge(token, SECRET)
         assert payload is not None
-        expected = digit_memory.digit_sequence(str(payload["seed"]), expected_level, SECRET)
+        expected = digit_memory.digit_sequence(
+            str(payload["seed"]), expected_level, SECRET, DIGIT_LEVELS
+        )
         clock += 1_000
         graded = digit_memory.answer_digit_sequence(token, expected, SECRET, clock)
         assert "error" not in graded
-        if expected_level < len(digit_memory.DIGIT_LEVELS):
+        if expected_level < len(DIGIT_LEVELS):
             assert graded["finished"] is False
             token = graded["token"]
         else:
             assert graded["finished"] is True
-            assert graded["result"]["metrics"]["levelsCompleted"] == len(digit_memory.DIGIT_LEVELS)
+            assert graded["result"]["metrics"]["levelsCompleted"] == len(DIGIT_LEVELS)
             assert graded["result"]["metrics"]["scoringVersion"] == "digit-memory-1"
 
 
 def test_digit_memory_wrong_answer_finishes() -> None:
-    begun = digit_memory.begin_digit_attempt(
-        session_player_id="sp-1",
-        session_id="sess-1",
-        now_ms=1_000,
-        secret=SECRET,
-    )
+    begun = _begin(now_ms=1_000)
     token = begun["token"]
     clock = 50_000
     for _ in range(3):
@@ -80,15 +106,127 @@ def test_digit_memory_wrong_answer_finishes() -> None:
         assert "error" not in revealed, revealed
         token = revealed["token"]
     graded = digit_memory.answer_digit_sequence(token, [9, 9, 9], SECRET, clock + 1_000)
-    # May accidentally match; if exact, force wrong by flipping if needed
     if graded.get("exact"):
         payload = read_challenge(token, SECRET)
         assert payload is not None
-        expected = digit_memory.digit_sequence(str(payload["seed"]), 1, SECRET)
+        expected = digit_memory.digit_sequence(
+            str(payload["seed"]), 1, SECRET, DIGIT_LEVELS
+        )
         wrong = [(d + 1) % 10 for d in expected]
         graded = digit_memory.answer_digit_sequence(token, wrong, SECRET, 60_000)
     assert graded["finished"] is True
     assert graded["exact"] is False
+
+
+def test_digit_memory_easy_ladder_stops_at_seven() -> None:
+    easy = resolve_configuration("digit-memory", Difficulty.EASY)
+    levels = tuple(easy.parameters["levels"])
+    assert levels == (3, 4, 5, 6, 7)
+    begun = _begin(
+        levels=levels,
+        visible_ms=int(easy.parameters["visible_ms"]),
+        configuration_hash=easy.configuration_hash,
+    )
+    token = begun["token"]
+    clock = 1_000_000
+    for expected_level in range(1, len(levels) + 1):
+        length = digit_memory.digit_length(expected_level, levels)
+        assert length is not None
+        for _ in range(length):
+            clock += int(easy.parameters["visible_ms"]) + 50
+            revealed = digit_memory.reveal_next_digit(token, SECRET, clock)
+            assert "error" not in revealed, revealed
+            token = revealed["token"]
+        payload = read_challenge(token, SECRET)
+        assert payload is not None
+        expected = digit_memory.digit_sequence(
+            str(payload["seed"]), expected_level, SECRET, levels
+        )
+        clock += 1_000
+        graded = digit_memory.answer_digit_sequence(token, expected, SECRET, clock)
+        assert "error" not in graded
+        if expected_level < len(levels):
+            assert graded["finished"] is False
+            token = graded["token"]
+        else:
+            assert graded["finished"] is True
+            assert graded["result"]["metrics"]["levelsCompleted"] == 5
+            assert graded["result"]["metrics"]["maximumDigitsMemorized"] == 7
+
+
+@pytest.mark.parametrize(
+    ("difficulty", "visible_ms"),
+    [
+        (Difficulty.EASY, 1_000),
+        (Difficulty.MEDIUM, 800),
+        (Difficulty.HARD, 550),
+    ],
+)
+def test_digit_memory_visible_ms_rate_limit(difficulty: Difficulty, visible_ms: int) -> None:
+    resolved = resolve_configuration("digit-memory", difficulty)
+    begun = _begin(
+        levels=tuple(resolved.parameters["levels"]),
+        visible_ms=int(resolved.parameters["visible_ms"]),
+        configuration_hash=resolved.configuration_hash,
+        now_ms=10_000,
+    )
+    token = begun["token"]
+    first = digit_memory.reveal_next_digit(token, SECRET, 10_000)
+    assert "error" not in first
+    token = first["token"]
+    too_soon = digit_memory.reveal_next_digit(
+        token, SECRET, 10_000 + visible_ms - 1
+    )
+    assert too_soon.get("error") == "Trop tôt."
+    ok = digit_memory.reveal_next_digit(token, SECRET, 10_000 + visible_ms)
+    assert "error" not in ok
+
+
+def test_resolve_digit_configuration_legacy_empty() -> None:
+    for raw in (None, {}):
+        config = resolve_digit_memory_configuration(raw)
+        assert config.source == "legacy"
+        assert config.levels == DIGIT_LEVELS
+        assert config.visible_ms == 800
+        assert config.gap_ms == 300
+
+
+def test_resolve_digit_configuration_profiles() -> None:
+    for difficulty, levels, visible, gap in (
+        ("easy", [3, 4, 5, 6, 7], 1000, 400),
+        ("medium", [3, 4, 5, 6, 7, 8, 9, 10], 800, 300),
+        ("hard", [3, 4, 5, 6, 7, 8, 9, 10], 550, 200),
+    ):
+        resolved = resolve_configuration("digit-memory", difficulty)
+        snapshot = resolved.to_snapshot_dict()
+        snapshot["resolved_at"] = "2026-12-05T00:00:00+00:00"
+        config = resolve_digit_memory_configuration(snapshot)
+        assert config.source == "snapshot"
+        assert list(config.levels) == levels
+        assert config.visible_ms == visible
+        assert config.gap_ms == gap
+        assert config.configuration_hash == resolved.configuration_hash
+
+
+def test_resolve_digit_configuration_rejects_invalid() -> None:
+    base = resolve_configuration("digit-memory", Difficulty.MEDIUM).to_snapshot_dict()
+    base["resolved_at"] = "2026-12-05T00:00:00+00:00"
+
+    bad_slug = {**base, "slug": "visual-tracking"}
+    with pytest.raises(ValidationError):
+        resolve_digit_memory_configuration(bad_slug)
+
+    bad_version = {**base, "schema_version": 99}
+    with pytest.raises(ValidationError):
+        resolve_digit_memory_configuration(bad_version)
+
+    bad_params = {**base, "parameters": {"visible_ms": 800, "gap_ms": 300}}
+    with pytest.raises(ValidationError):
+        resolve_digit_memory_configuration(bad_params)
+
+    # Present but corrupt — must not become legacy.
+    with pytest.raises(ValidationError):
+        resolve_digit_memory_configuration({"slug": "digit-memory"})
 
 
 def test_dual_target_grade_and_advance() -> None:
@@ -104,11 +242,9 @@ def test_dual_target_grade_and_advance() -> None:
     assert challenge["level"] == 1
     targets = challenge["highlightIds"]
 
-    # Too early rejected
     early = dual_target.grade_dual_round(token, targets, SECRET, 1_500)
     assert "error" in early
 
-    # After movement window (+1500ms tolerance)
     ready_at = 1_000 + dual_target.DUAL_HIGHLIGHT_MS
     duration = challenge["durationMs"]
     now = ready_at + duration + 100

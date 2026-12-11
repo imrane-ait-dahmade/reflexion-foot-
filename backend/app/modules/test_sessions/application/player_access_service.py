@@ -20,6 +20,9 @@ from app.core.security import (
 from app.modules.players.application.credentials import normalize_access_code
 from app.modules.players.infrastructure.models import PlayerCredential
 from app.modules.results.infrastructure.models import TestAttempt, TestResult
+from app.modules.test_sessions.application.configuration_projection import (
+    project_session_exercise_configuration,
+)
 from app.modules.test_sessions.application.schemas import (
     CompleteExerciseRequest,
     PlayerExerciseProgressItem,
@@ -209,6 +212,7 @@ async def get_progress(
                 display_order=ex.display_order,
                 slug=ex.cognitive_test.slug if ex.cognitive_test else "",
                 name=ex.cognitive_test.name if ex.cognitive_test else "",
+                configuration=project_session_exercise_configuration(ex.configuration),
                 attempt_status=(_val(attempt.status) if attempt is not None else None),  # type: ignore[arg-type]
                 completed=completed,
             )

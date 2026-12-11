@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Backup Cognitif Postgres databases (Neon test or RDS staging).
+# Backup Cognitif V2 Postgres database (Neon test or RDS staging).
 # Usage:
-#   FRONTEND_DATABASE_URL=... BACKEND_DATABASE_URL=... ./deploy/scripts/backup-db.sh
+#   BACKEND_DATABASE_URL=... ./deploy/scripts/backup-db.sh
 # Requires: pg_dump (postgresql-client)
 set -euo pipefail
 
@@ -25,6 +25,5 @@ backup_one() {
   echo "OK ${file}"
 }
 
-backup_one "frontend_v1" "${FRONTEND_DATABASE_URL:-}"
 backup_one "backend_v2" "${BACKEND_DATABASE_URL:-}"
 echo "Done. Store backups offline; do not commit them to git."

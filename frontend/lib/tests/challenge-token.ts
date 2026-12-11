@@ -5,12 +5,6 @@ export function challengeSeed() {
   return randomBytes(16).toString("hex");
 }
 
-export function challengeSecret() {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret) throw new Error("missing_challenge_secret");
-  return secret;
-}
-
 export function signChallenge(payload: object, secret: string) {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const mac = createHmac("sha256", secret).update(body).digest("base64url");

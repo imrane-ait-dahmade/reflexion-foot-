@@ -15,14 +15,26 @@ export type AreaSize = {
   height: number;
 };
 
-const { itemSize, minSpeed, maxSpeed, spawnAttempts } = VISUAL_TRACKING_CONFIG;
+export type MotionSpeedParams = {
+  minSpeed: number;
+  maxSpeed: number;
+};
+
+const { itemSize, spawnAttempts } = VISUAL_TRACKING_CONFIG;
+
+const DEFAULT_SPEEDS: MotionSpeedParams = {
+  minSpeed: VISUAL_TRACKING_CONFIG.minSpeed,
+  maxSpeed: VISUAL_TRACKING_CONFIG.maxSpeed,
+};
 
 const maxX = (area: AreaSize) => Math.max(0, area.width - itemSize);
 const maxY = (area: AreaSize) => Math.max(0, area.height - itemSize);
 
-function randomVelocity(area: AreaSize) {
+function randomVelocity(area: AreaSize, speeds: MotionSpeedParams) {
   const base = Math.min(area.width, area.height);
-  const speed = (minSpeed + Math.random() * (maxSpeed - minSpeed)) * base;
+  const speed =
+    (speeds.minSpeed + Math.random() * (speeds.maxSpeed - speeds.minSpeed)) *
+    base;
   const angle = Math.random() * Math.PI * 2;
   return { vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed };
 }
@@ -37,6 +49,7 @@ function overlapsAny(x: number, y: number, items: MovingItem[]) {
 export function createMovingItems(
   values: number[],
   area: AreaSize,
+  speeds: MotionSpeedParams = DEFAULT_SPEEDS,
 ): MovingItem[] {
   const items: MovingItem[] = [];
   for (const value of values) {
@@ -47,7 +60,7 @@ export function createMovingItems(
       y = Math.random() * maxY(area);
       if (!overlapsAny(x, y, items)) break;
     }
-    items.push({ value, x, y, ...randomVelocity(area) });
+    items.push({ value, x, y, ...randomVelocity(area, speeds) });
   }
   return items;
 }

@@ -16,9 +16,9 @@ export function randomPeripheralPosition() {
   return PERIPHERAL_POSITIONS[randomInt(0, PERIPHERAL_POSITIONS.length - 1)];
 }
 
-export function randomTrialInterval() {
-  return randomInt(
-    PERIPHERAL_VISION_CONFIG.minIntervalMs,
-    PERIPHERAL_VISION_CONFIG.maxIntervalMs,
-  );
+export function randomTrialInterval(
+  minIntervalMs: number = PERIPHERAL_VISION_CONFIG.minIntervalMs,
+  maxIntervalMs: number = PERIPHERAL_VISION_CONFIG.maxIntervalMs,
+) {
+  return randomInt(minIntervalMs, maxIntervalMs);
 }

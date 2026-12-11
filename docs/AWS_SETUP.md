@@ -18,19 +18,17 @@ This doc is a checklist. It does not create resources by itself.
 
 ## 2. Database strategy
 
-### Staging test — Neon
+### Staging test — Neon (V2 only)
 
-- DB A → `FRONTEND_DATABASE_URL` (V1)
-- DB B → `BACKEND_DATABASE_URL` (V2)
-- Alembic only against B
+- `BACKEND_DATABASE_URL` (PostgreSQL V2, accessed exclusively by FastAPI)
+- Alembic migrations target V2 only
 
 ### Later — RDS PostgreSQL
 
 - Same VPC as EC2, **PubliclyAccessible = false**
 - SG-RDS: inbound `5432` **only** from SG-EC2
-- Two databases: `cognitif_v1`, `cognitif_v2`
+- Single V2 database: `cognitif_v2`
 - Automated backups + tested restore
-- Frontend Neon driver → standard `pg` before cutover
 
 ## 3. GitHub OIDC → AWS
 
@@ -57,7 +55,7 @@ No long-lived AWS access keys in GitHub.
 
 - Real DNS → EIP/instance
 - Certificates + uncomment HTTPS block in `deploy/nginx/nginx.conf`
-- Update `BETTER_AUTH_URL` to `https://...`
+- Update `APP_URL` to `https://...`
 
 ## 6. Validation checklist
 

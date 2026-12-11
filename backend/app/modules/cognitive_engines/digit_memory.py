@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
+from app.modules.cognitive_engines.application.digit_configuration import (
+    LEGACY_LEVELS,
+    LEGACY_VISIBLE_MS,
+)
 from app.modules.cognitive_engines.challenge_token import (
     challenge_seed,
     read_challenge,
@@ -11,18 +16,42 @@ from app.modules.cognitive_engines.challenge_token import (
     unit_float,
 )
 
-DIGIT_LEVELS = (3, 4, 5, 6, 7, 8, 9, 10)
-DIGIT_VISIBLE_MS = 800
+# Historical Medium constants — retained for import compatibility / documentation.
+# Runtime authority is the effective config bound into the HMAC token.
+DIGIT_LEVELS = LEGACY_LEVELS
+DIGIT_VISIBLE_MS = LEGACY_VISIBLE_MS
 
 
-def digit_length(level: int) -> int | None:
-    if level < 1 or level > len(DIGIT_LEVELS):
+def digit_length(level: int, levels: Sequence[int] | None = None) -> int | None:
+    ladder = tuple(levels) if levels is not None else DIGIT_LEVELS
+    if level < 1 or level > len(ladder):
         return None
-    return DIGIT_LEVELS[level - 1]
+    return int(ladder[level - 1])
 
 
-def digit_sequence(seed: str, level: int, secret: str) -> list[int]:
-    length = digit_length(level)
+def _token_levels(token: dict[str, Any]) -> tuple[int, ...]:
+    raw = token.get("levels")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("levels manquants dans le jeton.")
+    if any(not isinstance(n, int) or isinstance(n, bool) for n in raw):
+        raise ValueError("levels invalides dans le jeton.")
+    return tuple(int(n) for n in raw)
+
+
+def _token_visible_ms(token: dict[str, Any]) -> int:
+    value = token.get("visibleMs")
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError("visibleMs manquant dans le jeton.")
+    return int(value)
+
+
+def digit_sequence(
+    seed: str,
+    level: int,
+    secret: str,
+    levels: Sequence[int] | None = None,
+) -> list[int]:
+    length = digit_length(level, levels)
     if length is None:
         raise ValueError("Niveau inconnu.")
     digits: list[int] = []
@@ -33,7 +62,9 @@ def digit_sequence(seed: str, level: int, secret: str) -> list[int]:
 
 
 def grade_digit_sequence(expected: list[int], answer: list[int]) -> dict[str, Any]:
-    positional = sum(1 for i, value in enumerate(expected) if i < len(answer) and answer[i] == value)
+    positional = sum(
+        1 for i, value in enumerate(expected) if i < len(answer) and answer[i] == value
+    )
     exact = len(answer) == len(expected) and positional == len(expected)
     return {
         "exact": exact,
@@ -53,13 +84,30 @@ def begin_digit_attempt(
     *,
     session_player_id: str,
     session_id: str,
+    session_exercise_id: str,
     now_ms: int,
     secret: str,
+    levels: Sequence[int],
+    visible_ms: int,
+    configuration_hash: str,
 ) -> dict[str, Any]:
+    ladder = tuple(int(n) for n in levels)
+    if not ladder:
+        raise ValueError("levels must not be empty")
+    if not isinstance(visible_ms, int) or isinstance(visible_ms, bool) or visible_ms < 1:
+        raise ValueError("visible_ms invalid")
+    if not configuration_hash or not isinstance(configuration_hash, str):
+        raise ValueError("configuration_hash invalid")
+
+    length = digit_length(1, ladder)
     token = {
         "kind": "digit-memory",
         "sessionPlayerId": session_player_id,
         "sessionId": session_id,
+        "sessionExerciseId": session_exercise_id,
+        "configurationHash": configuration_hash,
+        "levels": list(ladder),
+        "visibleMs": int(visible_ms),
         "seed": challenge_seed(),
         "level": 1,
         "phase": "present",
@@ -76,7 +124,7 @@ def begin_digit_attempt(
     return {
         "token": sign_challenge(token, secret),
         "level": 1,
-        "length": digit_length(1),
+        "length": length,
     }
 
 
@@ -86,12 +134,18 @@ def reveal_next_digit(signed: str, secret: str, now_ms: int) -> dict[str, Any]:
         return {"error": "Jeton invalide."}
     if token.get("phase") != "present":
         return {"error": "La séquence est déjà terminée."}
-    length = digit_length(int(token["level"]))
+    try:
+        ladder = _token_levels(token)
+        visible_ms = _token_visible_ms(token)
+    except ValueError:
+        return {"error": "Jeton invalide."}
+
+    length = digit_length(int(token["level"]), ladder)
     if not length or int(token["shown"]) >= length:
         return {"error": "Chiffre indisponible."}
-    if int(token["shown"]) > 0 and now_ms < int(token["lastDigitAt"]) + DIGIT_VISIBLE_MS:
+    if int(token["shown"]) > 0 and now_ms < int(token["lastDigitAt"]) + visible_ms:
         return {"error": "Trop tôt."}
-    digits = digit_sequence(str(token["seed"]), int(token["level"]), secret)
+    digits = digit_sequence(str(token["seed"]), int(token["level"]), secret, ladder)
     shown = int(token["shown"]) + 1
     next_token = {
         **token,
@@ -143,9 +197,14 @@ def answer_digit_sequence(
         return {"error": "Jeton invalide."}
     if token.get("phase") != "answer":
         return {"error": "La séquence n'est pas terminée."}
-    if not all(isinstance(d, int) and 0 <= d <= 9 for d in answer):
+    if not all(isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 9 for d in answer):
         return {"error": "Réponse invalide."}
-    expected = digit_sequence(str(token["seed"]), int(token["level"]), secret)
+    try:
+        ladder = _token_levels(token)
+    except ValueError:
+        return {"error": "Jeton invalide."}
+
+    expected = digit_sequence(str(token["seed"]), int(token["level"]), secret, ladder)
     grade = grade_digit_sequence(expected, answer)
     next_token = {
         **token,
@@ -160,7 +219,8 @@ def answer_digit_sequence(
             else int(token["maximumDigitsMemorized"])
         ),
     }
-    finished = (not grade["exact"]) or int(token["level"]) >= len(DIGIT_LEVELS)
+    # System rule: stop_on_fail is always true.
+    finished = (not grade["exact"]) or int(token["level"]) >= len(ladder)
     if not finished:
         advanced = {
             **next_token,
@@ -175,7 +235,7 @@ def answer_digit_sequence(
             "positionErrors": grade["position_errors"],
             "finished": False,
             "level": advanced["level"],
-            "length": digit_length(int(advanced["level"])),
+            "length": digit_length(int(advanced["level"]), ladder),
             "token": sign_challenge(advanced, secret),
         }
     return {
@@ -184,5 +244,7 @@ def answer_digit_sequence(
         "positionErrors": grade["position_errors"],
         "finished": True,
         "sessionPlayerId": token["sessionPlayerId"],
+        "sessionId": token.get("sessionId"),
+        "sessionExerciseId": token.get("sessionExerciseId"),
         "result": build_digit_result(next_token, now_ms),
     }

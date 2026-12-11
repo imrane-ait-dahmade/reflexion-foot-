@@ -286,7 +286,9 @@ async def test_real_openai_session_report_from_v2_attempts() -> None:
             rows = list(
                 (
                     await db.scalars(
-                        select(AiReport).where(AiReport.training_session_id == uuid.UUID(session_id))
+                        select(AiReport).where(
+                            AiReport.training_session_id == uuid.UUID(session_id)
+                        )
                     )
                 ).all()
             )

@@ -16,7 +16,6 @@ import type {
 
 /**
  * Staff auth against FastAPI JWT endpoints.
- * Does not replace Better Auth V1 — call explicitly when integrating V2.
  */
 export const authService = {
   async login(payload: LoginRequest, signal?: AbortSignal): Promise<TokenResponse> {

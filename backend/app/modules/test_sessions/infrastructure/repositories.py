@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,6 +193,12 @@ class SessionPlayerRepository:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SessionExerciseCreate:
+    cognitive_test_id: uuid.UUID
+    configuration: dict[str, object]
+
+
 class SessionExerciseRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -199,17 +206,18 @@ class SessionExerciseRepository:
     async def replace_for_session(
         self,
         session_id: uuid.UUID,
-        exercise_ids: list[uuid.UUID],
+        exercises: list[SessionExerciseCreate],
     ) -> list[SessionExercise]:
         await self._session.execute(
             delete(SessionExercise).where(SessionExercise.session_id == session_id)
         )
         await self._session.flush()
         rows: list[SessionExercise] = []
-        for index, test_id in enumerate(exercise_ids):
+        for index, item in enumerate(exercises):
             row = SessionExercise(
                 session_id=session_id,
-                cognitive_test_id=test_id,
+                cognitive_test_id=item.cognitive_test_id,
+                configuration=item.configuration,
                 display_order=index,
             )
             self._session.add(row)

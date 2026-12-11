@@ -8,7 +8,6 @@ from typing import Any
 from app.core.exceptions import ValidationError
 from app.modules.ai_analysis.application.config import AiProviderSettings
 
-
 ANALYSIS_INSTRUCTIONS = """
 Tu es un analyste de performance visuelle et cognitive pour le football, et tu écris pour un entraîneur.
 Tu n'es pas un psychologue clinicien ni un médecin. Aucun diagnostic.

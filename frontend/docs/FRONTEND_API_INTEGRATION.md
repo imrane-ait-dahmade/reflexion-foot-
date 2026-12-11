@@ -1,147 +1,61 @@
-# Frontend ↔ FastAPI Integration
+# Frontend ↔ FastAPI Integration (V2)
 
-Prepared for Cognitif Connexion Foot V2. This layer sits **alongside** the existing Next.js Route Handlers (V1). It does not replace Better Auth, exercises, or AI reports yet.
+Cognitif Connexion Foot V2 runs purely on FastAPI + PostgreSQL V2. Better Auth, Drizzle ORM, Neon frontend DB access, and legacy Next.js `/api/sessions*` / `/api/auth/*` handlers have been retired.
 
 ## Architecture
 
 ```
-React UI / future V2 pages
+React UI / Next.js 16 App Router
         │
-        ▼
- hooks (usePlayers, useSessions, useExercises)
+        ├── Server guards (`requireCoach` / `proxy.ts`)
+        │     └── httpOnly BFF cookies → `/api/bff/auth/*` → FastAPI `/api/v1/auth/*`
         │
-        ▼
- domain services (lib/api/*.service.ts)
-        │
-        ▼
- apiRequest / apiClient (lib/api/client.ts)
-        │  Authorization: Bearer <JWT>
-        ▼
- FastAPI  /api/v1/...
+        └── Client hooks (`useStaffApiSession`, `usePlayers`, `useSessions`, `useTeams`)
+              └── domain services (`lib/api/*.service.ts`)
+                    └── `apiClient` (`Authorization: Bearer <JWT>`)
+                          └── same-origin `/api/v1/*` rewrite → FastAPI
 ```
 
-V1 Coach/Player UI continues to call `/api/...` Next.js routes. Do not switch UI fetches until FastAPI coverage and auth migration are verified.
-
-## Environment
+## Environment (`frontend/.env.local`)
 
 | Variable | Scope | Purpose |
 |----------|--------|---------|
-| `NEXT_PUBLIC_API_URL` | Public | FastAPI origin, e.g. `http://127.0.0.1:8000` |
-| `DATABASE_URL` | Server-only | V1 Neon (unchanged) |
-| `BETTER_AUTH_*` | Server-only | V1 coach auth (unchanged) |
-| `OPENAI_*` / `AI_ANALYSIS_*` | Server-only | V1 AI reports (unchanged) |
+| `NEXT_PUBLIC_API_URL` | Public | FastAPI origin, e.g. `http://127.0.0.1:8000` (optional when using same-origin rewrite) |
+| `FASTAPI_PROXY_TARGET` | Server-only | Target for `/api/v1/*` rewrite and BFF calls (defaults to `NEXT_PUBLIC_API_URL`) |
+| `APP_URL` | Server-only | Public origin for Next.js `metadataBase` |
 
-Never put `JWT_SECRET` or database credentials in `NEXT_PUBLIC_*`.
+Never put `JWT_SECRET` or database credentials in the frontend.
 
-## Authentication (FastAPI)
+## Authentication (FastAPI JWT + Next.js BFF Cookies)
 
-Discovered mechanism: **JWT Bearer**, not HTTP-only cookies.
+### Staff / Coach
 
-### Staff
-
-1. `POST /api/v1/auth/login` → `{ access_token, refresh_token, expires_in, user }`
-2. Send `Authorization: Bearer <access_token>` on protected routes.
-3. Access tokens expire (~15 minutes per backend settings).
-4. `POST /api/v1/auth/refresh` with `{ refresh_token }` rotates tokens.
-5. `POST /api/v1/auth/logout` (authenticated) revokes refresh token(s).
-
-Frontend helpers:
-
-- `authService.login / refresh / logout / me`
-- `tokenStore` persists staff access + refresh in `localStorage` (keys `ccf_v2_staff_*`)
-- `apiClient` retries once on **401** for staff by calling refresh
+1. `POST /api/bff/auth/login` (CSRF-protected) proxies to FastAPI `POST /api/v1/auth/login`, sets `httpOnly` cookies (`ccf_staff_access`, `ccf_staff_refresh`, plus readable `ccf_csrf`), and returns session tokens to hydrate `tokenStore` for client `apiClient` requests.
+2. `requireCoach()` verifies `ccf_staff_access` via FastAPI `GET /api/v1/auth/me` (and refreshes via `ccf_staff_refresh` on 401 when invoked in a mutable context).
+3. `POST /api/bff/auth/refresh` rotates refresh/access tokens.
+4. `POST /api/bff/auth/logout` revokes refresh token on FastAPI and clears cookies + `tokenStore`.
+5. Staff account creation is **admin-only** via FastAPI (`POST /api/v1/users`). Public `/coach/register` is disabled.
 
 ### Player session
 
-1. `POST /api/v1/player/session/join` with `{ personal_code, session_code }`
+1. `POST /api/v1/player/session/join` with `{ personal_code, session_code }` (dual-code join).
 2. Returns a **player** JWT (`type: player_session` on backend).
-3. Subsequent player routes use `Authorization: Bearer <player access_token>`.
-4. Stored in `tokenStore` as `ccf_v2_player_access`.
-
-### Migration vs Better Auth (V1)
-
-| Concern | V1 (current UI) | V2 (this layer) |
-|---------|-----------------|-----------------|
-| Coach login | Better Auth cookies | FastAPI JWT |
-| Token store | Cookies | localStorage + Bearer |
-| Protected pages | `requireCoach()` + proxy | Future: JWT gate |
-
-**Strategy:** keep Better Auth until a V2 coach login page is verified against FastAPI. Then migrate coach screens to `authService` one route at a time. Player V1 join (`/api/sessions/join`) stays until player FastAPI join is wired.
-
-## Available FastAPI endpoints
-
-Prefix: `/api/v1` (plus `/` and `/health` on the app root).
-
-### Auth / users
-
-- `POST /auth/login`
-- `POST /auth/refresh`
-- `POST /auth/logout`
-- `GET /auth/me`
-- `POST /auth/change-password`
-- `GET|POST /users`, `GET|PATCH /users/{id}`, `PATCH .../status`, `PUT .../roles`
-
-### Players / positions
-
-- `GET /positions`
-- `GET|POST /players`, import preview/confirm, CRUD-ish updates, notes, access-code rotate
-
-### Teams
-
-- Full team CRUD + staff/player membership routes
-
-### Sessions / cognitive tests / player session
-
-- `GET /cognitive-tests`
-- Staff: list/create/get sessions, players, exercises, start/complete/cancel, rotate code
-- Player: join, progress, start/complete exercise
-
-### Missing on FastAPI HTTP API
-
-- Dedicated **results** listing/analytics routes
-- Dedicated **AI reports** routes (models/permissions exist; no router mounted)
-- **Clubs** / player **categories**
-- **CORS** middleware is not configured in `main.py`
-
-**Browser workaround (frontend-only):** Next.js rewrites `/api/v1/:path*` to FastAPI (`next.config.ts` + `FASTAPI_PROXY_TARGET`). Client `getApiBaseUrl()` uses same-origin unless `NEXT_PUBLIC_API_DIRECT=true`.
+3. Subsequent player routes use `Authorization: Bearer <player access_token>` stored in `tokenStore` (`ccf_v2_player_access`).
 
 ## Service organization
 
 | File | Responsibility |
 |------|----------------|
-| `auth.service.ts` | Staff auth + user admin |
-| `players.service.ts` | Players, positions, import, notes |
-| `sessions.service.ts` | Staff sessions + player join/progress |
+| `auth-bff.client.ts` | Browser BFF auth (`login`, `refresh`, `logout`, `me`, `ensureCsrf`) |
+| `auth.service.ts` | Staff auth (`me`, `changePassword`) + admin user management (`/api/v1/users`) |
+| `players.service.ts` | Players, positions, CSV import, notes, access code rotation |
+| `teams.service.ts` | Teams + staff/player membership |
+| `sessions.service.ts` | Staff sessions + player join/progress/complete |
 | `exercises.service.ts` | Cognitive tests catalogue |
+| `challenge-engines.service.ts` | Server-backed challenge engines (`digit-memory`, `dual-target-tracking`) |
 | `results.service.ts` | Thin wrapper → player complete exercise |
-| `reports.service.ts` | Explicit unavailable stub |
-| `teams.service.ts` | Teams (backend-ready) |
+| `reports.service.ts` | AI reports (`/api/v1/ai/reports`) |
 
 ## Error handling
 
 `ApiError` with codes: `validation_error`, `authentication_error`, `authorization_error`, `not_found`, `conflict`, `server_error`, `network_error`, `timeout`.
-
-Backend bodies `{ detail, code }` are preserved when present.
-
-## Local development
-
-1. Start FastAPI (example): `uvicorn app.main:app --reload --port 8000` from the backend folder.
-2. Set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` in frontend `.env.local`.
-3. Ensure backend CORS allows the Next origin (currently missing — needs a backend change later).
-4. Run Next: `npm run dev`.
-5. Call services from experiments/scripts; do not point production UI at FastAPI until migration steps are done.
-
-### OpenAPI
-
-When the API is up: `GET http://127.0.0.1:8000/openapi.json` and `/docs`.  
-Types in `lib/api/types.ts` were hand-aligned from Pydantic schemas because OpenAPI was unreachable during scaffolding. Prefer regenerating types from OpenAPI in a later task.
-
-## Future migration plan
-
-1. Add CORS on FastAPI for the frontend origin.
-2. Verify staff login + refresh + me via `authService`.
-3. Build V2 coach pages on FastAPI services (players → teams → sessions).
-4. Wire player join/progress to `sessionsService.player*`.
-5. Keep V1 exercise engines; only change result submission when FastAPI parity is confirmed.
-6. Migrate AI reports when FastAPI report endpoints exist.
-7. Retire Better Auth + Next Route Handlers after parity and soak tests.

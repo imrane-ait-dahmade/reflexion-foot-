@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+  type ReactNode,
+} from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FootballVisualScanningTest } from "@/components/tests/FootballVisualScanningTest";
@@ -13,6 +19,7 @@ import { PeripheralVisionTest } from "@/components/tests/PeripheralVisionTest";
 import { ReactionTimeTest } from "@/components/tests/ReactionTimeTest";
 import { VisualMemoryTest } from "@/components/tests/VisualMemoryTest";
 import { VisualTrackingTest } from "@/components/tests/VisualTrackingTest";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
 import type { TestSlug } from "@/lib/db/types";
 import {
   getServerPlayerSession,
@@ -21,7 +28,10 @@ import {
 } from "@/lib/sessions/player-session";
 import {
   fetchPlayerProgressV2,
+  findProgressExercise,
   playerApiErrorMessage,
+  resolveRunnerConfiguration,
+  sessionExerciseTransportAttrs,
   startExerciseBySlugV2,
 } from "@/lib/sessions/player-v2";
 
@@ -49,6 +59,10 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [ready, setReady] = useState(!stored);
   const [loadError, setLoadError] = useState("");
+  // Phase 3.0 transport + Phase 3.1 Visual Tracking injection.
+  const [exerciseConfiguration, setExerciseConfiguration] = useState<
+    SessionExerciseConfigurationResponse | null
+  >(null);
   const [, startTransition] = useTransition();
 
   useEffect(() => {
@@ -57,14 +71,13 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
     startTransition(async () => {
       try {
         const data = await fetchPlayerProgressV2(stored.code);
+        const exercise = findProgressExercise(data, testSlug);
+        setExerciseConfiguration(resolveRunnerConfiguration(data, testSlug));
 
         if (
           data.session.status === "completed" ||
           data.session.status === "cancelled"
         ) {
-          const exercise = data.exercises.find(
-            (item) => item.testSlug === testSlug,
-          );
           if (!exercise?.completed) {
             setBlocked(
               "La session est fermée. Tu ne peux plus commencer un nouvel exercice.",
@@ -73,9 +86,6 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
           }
         }
 
-        const exercise = data.exercises.find(
-          (item) => item.testSlug === testSlug,
-        );
         if (exercise?.completed) {
           if (data.nextExercise) {
             router.replace(`/play/${code}/${data.nextExercise}`);
@@ -165,32 +175,76 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
     stepTotal: step?.total,
   };
 
+  const transportAttrs = sessionExerciseTransportAttrs(exerciseConfiguration);
+
+  let exerciseNode: ReactNode;
   switch (testSlug) {
     case "visual-tracking":
-      return <VisualTrackingTest {...common} />;
+      exerciseNode = (
+        <VisualTrackingTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "visual-memory":
-      return <VisualMemoryTest {...common} />;
+      exerciseNode = (
+        <VisualMemoryTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "reaction-time":
-      return <ReactionTimeTest {...common} />;
+      exerciseNode = (
+        <ReactionTimeTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "peripheral-vision":
-      return <PeripheralVisionTest {...common} />;
+      exerciseNode = (
+        <PeripheralVisionTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "football-visual-scanning":
-      return <FootballVisualScanningTest {...common} />;
+      exerciseNode = (
+        <FootballVisualScanningTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "sequential-visual-search":
-      return (
+      exerciseNode = (
         <SequentialVisualSearchTest
           {...common}
           sessionId={stored.sessionId}
+          configuration={exerciseConfiguration}
         />
       );
+      break;
     case "digit-memory":
-      return <DigitMemoryTest {...common} />;
+      exerciseNode = (
+        <DigitMemoryTest
+          {...common}
+          configuration={exerciseConfiguration}
+        />
+      );
+      break;
     case "dual-target-tracking":
-      return (
+      exerciseNode = (
         <DualTargetTrackingTest
           {...common}
           sessionId={stored.sessionId}
         />
       );
+      break;
   }
+
+  return <div {...transportAttrs}>{exerciseNode}</div>;
 }

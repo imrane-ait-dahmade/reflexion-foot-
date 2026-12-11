@@ -1,6 +1,5 @@
 /**
  * Token storage for FastAPI JWT auth (staff + player).
- * Independent from Better Auth (V1 coach cookies).
  * Uses localStorage in the browser; in-memory fallback for SSR/tests.
  */
 

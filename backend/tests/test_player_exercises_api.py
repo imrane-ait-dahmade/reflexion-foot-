@@ -12,8 +12,8 @@ from sqlalchemy import select
 from app.core.config import clear_settings_cache, get_settings
 from app.core.security import hash_password
 from app.main import app
-from app.modules.cognitive_engines.challenge_token import challenge_secret, read_challenge
 from app.modules.cognitive_engines import digit_memory
+from app.modules.cognitive_engines.challenge_token import challenge_secret, read_challenge
 from app.modules.cognitive_tests.infrastructure.models import CognitiveTest
 from app.modules.identity.infrastructure.models import User, UserRole
 from app.modules.identity.infrastructure.repositories import UserRepository

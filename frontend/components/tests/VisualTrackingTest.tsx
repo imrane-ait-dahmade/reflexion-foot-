@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Button } from "@/components/ui/Button";
 import { CountdownOverlay } from "@/components/tests/shared/CountdownOverlay";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
@@ -12,28 +13,77 @@ import { useLeaveGuard } from "@/hooks/useLeaveGuard";
 import { useVisualTrackingTest } from "@/hooks/useVisualTrackingTest";
 import { formatMs, formatPercent, formatSeconds } from "@/lib/format";
 import { SaveResultEffect } from "@/components/sessions/SaveResultEffect";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
+import { VISUAL_TRACKING_SCORING } from "@/lib/tests/visual-tracking/config";
 import {
-  VISUAL_TRACKING_CONFIG,
-  VISUAL_TRACKING_SCORING,
-} from "@/lib/tests/visual-tracking/config";
-
-const { itemCount, durationMs } = VISUAL_TRACKING_CONFIG;
+  resolveVisualTrackingRuntime,
+  type VisualTrackingRuntimeParams,
+} from "@/lib/tests/visual-tracking/runtime-config";
 
 type VisualTrackingTestProps = {
   sessionPlayerId?: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated and injected; invalid blocks launch
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export function VisualTrackingTest({
   sessionPlayerId,
   stepIndex,
   stepTotal,
+  configuration,
 }: VisualTrackingTestProps = {}) {
-  const test = useVisualTrackingTest();
+  const resolved = useMemo(
+    () => resolveVisualTrackingRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <VisualTrackingTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type VisualTrackingTestRuntimeProps = {
+  sessionPlayerId?: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: VisualTrackingRuntimeParams;
+};
+
+function VisualTrackingTestRuntime({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  runtimeParams,
+}: VisualTrackingTestRuntimeProps) {
+  const test = useVisualTrackingTest(runtimeParams);
   const countdown = useCountdownStart(test.start);
   const isRunning = test.phase === "running";
   const sessionMode = Boolean(sessionPlayerId);
+  const { itemCount, durationMs, minSpeed, maxSpeed } = runtimeParams;
 
   useLeaveGuard(isRunning || countdown.isCounting);
 
@@ -126,6 +176,8 @@ export function VisualTrackingTest({
             targetNumber={test.targetNumber}
             running={isRunning}
             onPress={test.pressNumber}
+            minSpeed={minSpeed}
+            maxSpeed={maxSpeed}
           />
         </div>
       )}

@@ -1,6 +1,12 @@
-# Exercise Configuration Architecture (Audit Only)
+# Exercise Configuration Architecture (Audit Only) — SUPERSEDED
 
-**Status:** Documentation / architecture proposal  
+> **SUPERSEDED (2026-12-01).** Document historique (proposition audit-only).  
+> Cahier canonique validé Phase 0 :  
+> [`docs/project-status/EXERCISE_CONFIGURATION_ARCHITECTURE.md`](../../../docs/project-status/EXERCISE_CONFIGURATION_ARCHITECTURE.md)  
+> Audit companion :  
+> [`docs/project-status/EXERCISE_CONFIGURATION_AUDIT.md`](../../../docs/project-status/EXERCISE_CONFIGURATION_AUDIT.md)
+
+**Status:** Superseded — do not use as implementation source of truth  
 **Scope:** Cognitif Connexion Foot V2 — prepare for future per-session exercise configuration  
 **Constraints honored:** No migrations, API changes, frontend changes, coach UI, or `config.ts` behavior changes in this phase.
 

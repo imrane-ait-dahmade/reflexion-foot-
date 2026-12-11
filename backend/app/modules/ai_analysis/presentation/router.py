@@ -31,9 +31,7 @@ async def list_session_reports(
     session: AsyncSession = Depends(get_db),
     current: AuthenticatedUser = Depends(require_permissions("results.view")),
 ) -> AiReportListResponse:
-    return await report_service.list_reports_for_session(
-        session, current, training_session_id
-    )
+    return await report_service.list_reports_for_session(session, current, training_session_id)
 
 
 @ai_reports_router.get("/{report_id}", response_model=AiReportResponse)

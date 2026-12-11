@@ -16,17 +16,12 @@ COPY . .
 # Build-time public URL for client bundle (override in CI/compose).
 ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-# Server-side rewrite target inside Docker network (not baked into client).
+# Server-side rewrite & BFF target inside Docker network (not baked into client).
 ARG FASTAPI_PROXY_TARGET=http://backend:8000
 ENV FASTAPI_PROXY_TARGET=$FASTAPI_PROXY_TARGET
-# Placeholders so Next can collect page data (Better Auth imports Pool at module load).
-# Runtime values come from Compose / EC2 .env — these are NOT production secrets.
-ARG DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build?sslmode=require
-ENV DATABASE_URL=$DATABASE_URL
-ARG BETTER_AUTH_SECRET=build-time-placeholder-secret-min-32-chars
-ENV BETTER_AUTH_SECRET=$BETTER_AUTH_SECRET
-ARG BETTER_AUTH_URL=http://localhost
-ENV BETTER_AUTH_URL=$BETTER_AUTH_URL
+# Public origin for Next.js metadataBase (overridden at runtime via Compose / EC2 .env).
+ARG APP_URL=http://localhost
+ENV APP_URL=$APP_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build

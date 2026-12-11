@@ -56,10 +56,7 @@ def abstention_report(*, reason: str, report_type: str) -> dict[str, Any]:
         "Données insuffisantes pour produire une analyse fiable. "
         f"Raison : {reason}. Aucune conclusion n'est formulée."
     )
-    message_ar = (
-        "البيانات غير كافية لإصدار تحليل موثوق. "
-        f"السبب: {reason}. لم تُصغ أي استنتاجات."
-    )
+    message_ar = f"البيانات غير كافية لإصدار تحليل موثوق. السبب: {reason}. لم تُصغ أي استنتاجات."
     empty: list[Any] = []
     return {
         "report_type": report_type,
@@ -88,9 +85,7 @@ def abstention_report(*, reason: str, report_type: str) -> dict[str, Any]:
             "strengths": empty,
             "development_areas": empty,
             "training_recommendations": empty,
-            "coach_action_plan": [
-                "اجمع نتيجة تمرين واحدة على الأقل قبل إعادة إنشاء التقرير."
-            ],
+            "coach_action_plan": ["اجمع نتيجة تمرين واحدة على الأقل قبل إعادة إنشاء التقرير."],
             "limitations": [
                 "امتناع متعمد: بيانات غير كافية.",
                 "هذا ليس اختباراً طبياً أو نفسياً.",

@@ -1,6 +1,6 @@
 # Staging / EC2 stack (pull pre-built images from GHCR)
 # Deploy root on EC2: /opt/cognitif-connexion/app
-# Databases: Neon for staging test (V1 + V2 separate); RDS later (same env names).
+# Database: PostgreSQL V2 (Neon for staging test, RDS later — backend-only).
 # Only nginx publishes a host port. Backend/frontend are internal (expose only).
 #
 #   cd /opt/cognitif-connexion/app
@@ -68,12 +68,7 @@ services:
   frontend:
     image: ghcr.io/${GHCR_OWNER:-imrane-ait-dahmade}/reflexion-foot-frontend:${IMAGE_TAG:-master}
     environment:
-      DATABASE_URL: ${FRONTEND_DATABASE_URL}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL}
-      AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      APP_URL: ${APP_URL:-http://localhost}
       FASTAPI_PROXY_TARGET: http://backend:8000
       HOSTNAME: 0.0.0.0
       PORT: "3000"

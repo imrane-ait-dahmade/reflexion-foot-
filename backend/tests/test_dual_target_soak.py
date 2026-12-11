@@ -11,9 +11,9 @@ from sqlalchemy import select
 from app.core.config import clear_settings_cache, get_settings
 from app.core.security import hash_password
 from app.main import app
+from app.modules.cognitive_engines import dual_target
 from app.modules.cognitive_engines.application import challenge_service
 from app.modules.cognitive_engines.challenge_token import challenge_secret, read_challenge
-from app.modules.cognitive_engines import dual_target
 from app.modules.cognitive_tests.infrastructure.models import CognitiveTest
 from app.modules.identity.infrastructure.models import User, UserRole
 from app.modules.identity.infrastructure.repositories import UserRepository
@@ -214,10 +214,14 @@ async def test_dual_target_soak_valid_invalid_duplicate(clock: dict) -> None:
             assert cfg is not None
             clock["t"] = int(payload["movementReadyAt"]) + int(cfg["durationMs"]) + 200
             # Wrong pick on last level still finishes
-            selected = targets if level < len(dual_target.DUAL_LEVELS) else [
-                (targets[0] + 1) % int(cfg["objects"]),
-                (targets[1] + 2) % int(cfg["objects"]),
-            ]
+            selected = (
+                targets
+                if level < len(dual_target.DUAL_LEVELS)
+                else [
+                    (targets[0] + 1) % int(cfg["objects"]),
+                    (targets[1] + 2) % int(cfg["objects"]),
+                ]
+            )
             if selected[0] == selected[1]:
                 selected[1] = (selected[1] + 1) % int(cfg["objects"])
             graded = await client.post(

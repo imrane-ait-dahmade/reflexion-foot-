@@ -1,12 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { authBffClient } from "@/lib/api/auth-bff.client";
 
 type CoachAuthFormProps = {
-  mode: "login" | "register";
   nextPath?: string;
 };
 
@@ -15,28 +13,20 @@ function safeCoachDestination(path: string) {
   if (
     path.startsWith("/") &&
     !path.startsWith("//") &&
-    !path.startsWith("/coach/login") &&
-    !path.startsWith("/coach/register")
+    !path.startsWith("/coach/login")
   ) {
     return path;
   }
   return "/coach";
 }
 
-function frenchAuthError(message: string, mode: "login" | "register") {
+function frenchAuthError(message: string) {
   const lower = message.toLowerCase();
   if (
     lower.includes("invalid email or password") ||
     lower.includes("invalid credentials")
   ) {
     return "Email ou mot de passe incorrect.";
-  }
-  if (
-    lower.includes("already") ||
-    lower.includes("exists") ||
-    lower.includes("conflict")
-  ) {
-    return "Un compte existe déjà avec cet email.";
   }
   if (
     lower.includes("password") &&
@@ -51,13 +41,10 @@ function frenchAuthError(message: string, mode: "login" | "register") {
     return "Session de sécurité expirée. Recharge la page.";
   }
   if (/[àâéèêëïîôùûüç]/i.test(message)) return message;
-  return mode === "login"
-    ? "Connexion impossible. Réessaie."
-    : "Inscription impossible. Réessaie.";
+  return "Connexion impossible. Réessaie.";
 }
 
-export function CoachAuthForm({ mode, nextPath = "/coach" }: CoachAuthFormProps) {
-  const [name, setName] = useState("");
+export function CoachAuthForm({ nextPath = "/coach" }: CoachAuthFormProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -68,33 +55,17 @@ export function CoachAuthForm({ mode, nextPath = "/coach" }: CoachAuthFormProps)
     setLoading(true);
     setError("");
     try {
-      if (mode === "register") {
-        await authBffClient.register(name.trim(), email.trim(), password);
-      } else {
-        await authBffClient.login(email.trim(), password);
-      }
+      await authBffClient.login(email.trim(), password);
       // Full reload so httpOnly cookies are on the first /coach RSC request.
       window.location.assign(destination);
     } catch (err) {
-      setError(
-        frenchAuthError(err instanceof Error ? err.message : "", mode),
-      );
+      setError(frenchAuthError(err instanceof Error ? err.message : ""));
       setLoading(false);
     }
   };
 
   return (
     <section className="flex flex-col gap-4">
-      {mode === "register" && (
-        <label className="flex flex-col gap-1 text-sm">
-          Nom
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            className="min-h-12 rounded-lg border border-border bg-transparent px-3"
-          />
-        </label>
-      )}
       <label className="flex flex-col gap-1 text-sm">
         Email
         <input
@@ -112,7 +83,7 @@ export function CoachAuthForm({ mode, nextPath = "/coach" }: CoachAuthFormProps)
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="min-h-12 rounded-lg border border-border bg-transparent px-3"
-          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          autoComplete="current-password"
           aria-describedby="password-hint"
         />
       </label>
@@ -129,35 +100,13 @@ export function CoachAuthForm({ mode, nextPath = "/coach" }: CoachAuthFormProps)
       )}
       <Button
         onClick={onSubmit}
-        disabled={
-          loading ||
-          !email.trim() ||
-          password.length < 8 ||
-          (mode === "register" && name.trim().length < 2)
-        }
+        disabled={loading || !email.trim() || password.length < 8}
       >
-        {loading
-          ? "Patiente…"
-          : mode === "login"
-            ? "Se connecter"
-            : "Créer mon compte"}
+        {loading ? "Patiente…" : "Se connecter"}
       </Button>
       <p className="text-sm text-muted">
-        {mode === "login" ? (
-          <>
-            Pas encore de compte ?{" "}
-            <Link href="/coach/register" className="underline">
-              S&apos;inscrire
-            </Link>
-          </>
-        ) : (
-          <>
-            Déjà inscrit ?{" "}
-            <Link href="/coach/login" className="underline">
-              Se connecter
-            </Link>
-          </>
-        )}
+        Accès réservé au staff. Les comptes entraîneur sont créés par un
+        administrateur.
       </p>
     </section>
   );

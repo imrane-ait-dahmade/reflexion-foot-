@@ -1,20 +1,32 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
 import {
   challengeEngineErrorMessage,
   challengeEnginesService,
 } from "@/lib/api/challenge-engines.service";
 import { isApiError } from "@/lib/api/errors";
+import {
+  resolveDigitMemoryRuntime,
+  type DigitMemoryRuntimeParams,
+} from "@/lib/tests/digit-memory/runtime-config";
 
 type DigitMemoryTestProps = {
   sessionPlayerId: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated for presentation; invalid blocks launch
+   * Coach parameters are never posted to the challenge API.
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 type Phase = "intro" | "showing" | "input" | "saving" | "error";
@@ -28,10 +40,53 @@ function wait(ms: number, signal: { cancelled: boolean }) {
 }
 
 export function DigitMemoryTest({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  configuration,
+}: DigitMemoryTestProps) {
+  const resolved = useMemo(
+    () => resolveDigitMemoryRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <DigitMemoryTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type DigitMemoryTestRuntimeProps = {
+  sessionPlayerId: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: DigitMemoryRuntimeParams;
+};
+
+function DigitMemoryTestRuntime({
   sessionPlayerId: _sessionPlayerId,
   stepIndex,
   stepTotal,
-}: DigitMemoryTestProps) {
+  runtimeParams,
+}: DigitMemoryTestRuntimeProps) {
+  const { visibleMs, gapMs } = runtimeParams;
   const router = useRouter();
   const tokenRef = useRef("");
   const signal = useRef({ cancelled: false });
@@ -73,14 +128,14 @@ export function DigitMemoryTest({
       current = data.token;
       tokenRef.current = current;
       setDigit(data.digit);
-      await wait(800, signal.current);
+      await wait(visibleMs, signal.current);
       setDigit(null);
       if (data.answer) {
         setEntry([]);
         setPhase("input");
         return;
       }
-      await wait(300, signal.current);
+      await wait(gapMs, signal.current);
     }
   };
 

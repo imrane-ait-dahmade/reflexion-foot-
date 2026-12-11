@@ -1,19 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { Pitch } from "@/components/tests/football-visual-scanning/Pitch";
 import { loadPlayerSession } from "@/lib/sessions/player-session";
 import { submitClientResult } from "@/lib/sessions/submit-client";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
 import {
   CHALLENGE_LABEL,
   SCANNING_ATTRIBUTION,
-  SCANNING_LIMIT_MS,
   SCANNING_SEQUENCES,
   correctPlayer,
   type ChallengeType,
 } from "@/lib/tests/football-visual-scanning/answers";
+import {
+  resolveFootballVisualScanningRuntime,
+  type FootballVisualScanningRuntimeParams,
+} from "@/lib/tests/football-visual-scanning/runtime-config";
 
 type Attempt = {
   index: number;
@@ -28,13 +32,62 @@ type FootballVisualScanningTestProps = {
   sessionPlayerId?: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated and injected; invalid blocks launch
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export function FootballVisualScanningTest({
   sessionPlayerId,
   stepIndex,
   stepTotal,
+  configuration,
 }: FootballVisualScanningTestProps = {}) {
+  const resolved = useMemo(
+    () => resolveFootballVisualScanningRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <FootballVisualScanningTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type FootballVisualScanningTestRuntimeProps = {
+  sessionPlayerId?: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: FootballVisualScanningRuntimeParams;
+};
+
+function FootballVisualScanningTestRuntime({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  runtimeParams,
+}: FootballVisualScanningTestRuntimeProps) {
+  const { timeLimitMs } = runtimeParams;
   const [phase, setPhase] = useState<"idle" | "running" | "finished">("idle");
   const [index, setIndex] = useState(0);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
@@ -99,7 +152,7 @@ export function FootballVisualScanningTest({
         playerId,
         correct,
         missed,
-        responseMs: missed ? SCANNING_LIMIT_MS : elapsed,
+        responseMs: missed ? timeLimitMs : elapsed,
       });
     }, 700);
   };
@@ -159,11 +212,11 @@ export function FootballVisualScanningTest({
 
   useEffect(() => {
     if (phase !== "running") return;
-    const id = window.setTimeout(() => answer(null), SCANNING_LIMIT_MS);
+    const id = window.setTimeout(() => answer(null), timeLimitMs);
     return () => window.clearTimeout(id);
     // Restart the limit whenever a new situation is shown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, index]);
+  }, [phase, index, timeLimitMs]);
 
   if (phase === "finished") {
     const correct = attempts.filter((item) => item.correct).length;
@@ -255,6 +308,9 @@ export function FootballVisualScanningTest({
             <li>Le défenseur adverse le plus proche du ballon.</li>
             <li>Le coéquipier le plus libre (le plus d&apos;espace).</li>
           </ul>
+          <p className="mt-3">
+            Temps par situation : {(timeLimitMs / 1000).toFixed(0)} s.
+          </p>
         </div>
         {typeof stepIndex === "number" && typeof stepTotal === "number" ? (
           <p className="text-xs uppercase tracking-[0.18em] text-muted">
@@ -269,7 +325,7 @@ export function FootballVisualScanningTest({
     );
   }
 
-  const remainingMs = Math.max(0, SCANNING_LIMIT_MS - (clock - questionStartedAt));
+  const remainingMs = Math.max(0, timeLimitMs - (clock - questionStartedAt));
   const elapsedMs = Math.max(0, clock - exerciseStartedAt);
   const formatSeconds = (value: number) => (value / 1000).toFixed(1);
   const correctSoFar = attempts.filter((item) => item.correct).length;

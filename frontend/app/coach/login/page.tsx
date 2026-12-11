@@ -21,8 +21,7 @@ export default async function CoachLoginPage({ searchParams }: PageProps) {
     next &&
     next.startsWith("/") &&
     !next.startsWith("//") &&
-    !next.startsWith("/coach/login") &&
-    !next.startsWith("/coach/register")
+    !next.startsWith("/coach/login")
       ? next
       : "/coach";
   if (coachAuth) redirect(destination);
@@ -32,7 +31,7 @@ export default async function CoachLoginPage({ searchParams }: PageProps) {
       title="Connexion entraîneur"
       description="Connecte-toi pour créer des sessions et voir les résultats des joueurs."
     >
-      <CoachAuthForm mode="login" nextPath={destination} />
+      <CoachAuthForm nextPath={destination} />
     </TestShell>
   );
 }

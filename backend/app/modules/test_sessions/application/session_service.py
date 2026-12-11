@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from app.modules.cognitive_tests.infrastructure.models import CognitiveTest, SessionExercise
+from app.modules.cognitive_tests.infrastructure.models import CognitiveTest
+from app.modules.exercise_configuration import Difficulty, resolve_configuration
 from app.modules.identity.presentation.deps import AuthenticatedUser
+from app.modules.results.infrastructure.models import TestResult
 from app.modules.teams.application.team_access import (
     assert_can_access_player,
     assert_team_assignable_for_actor,
     is_platform_admin,
 )
 from app.modules.teams.infrastructure.repositories import TeamRepository
-from app.modules.results.infrastructure.models import TestResult
+from app.modules.test_sessions.application.configuration_projection import (
+    project_session_exercise_configuration,
+)
 from app.modules.test_sessions.application.schemas import (
     AddSessionPlayersRequest,
     CognitiveTestResponse,
+    ConfiguredSessionExerciseRequest,
     CreateSessionRequest,
     ReplaceSessionExercisesRequest,
     SessionDashboardExercise,
@@ -39,6 +45,7 @@ from app.modules.test_sessions.application.session_codes import (
 )
 from app.modules.test_sessions.infrastructure.models import SessionPlayer, TrainingSession
 from app.modules.test_sessions.infrastructure.repositories import (
+    SessionExerciseCreate,
     SessionExerciseRepository,
     SessionNameCounterRepository,
     SessionPlayerRepository,
@@ -53,6 +60,28 @@ from app.shared.infrastructure.database.enums import (
 
 def _enum_value(value: object) -> str:
     return getattr(value, "value", value)  # type: ignore[return-value]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSessionExerciseSelection:
+    cognitive_test_id: uuid.UUID
+    configuration: dict[str, object]
+
+
+def _resolved_snapshot_payload(
+    *,
+    test_slug: str,
+    difficulty: Difficulty,
+    parameters: dict[str, object] | None = None,
+) -> dict[str, object]:
+    resolved = resolve_configuration(
+        test_slug,
+        difficulty,
+        custom_parameters=parameters or {},
+    )
+    snapshot = resolved.to_snapshot_dict()
+    snapshot["resolved_at"] = datetime.now(UTC).isoformat()
+    return snapshot
 
 
 def _serialize_session(
@@ -107,6 +136,7 @@ def _serialize_session(
                 id=ex.id,
                 cognitive_test_id=ex.cognitive_test_id,
                 display_order=ex.display_order,
+                configuration=project_session_exercise_configuration(ex.configuration),
                 cognitive_test=(
                     CognitiveTestResponse.model_validate(ex.cognitive_test)
                     if ex.cognitive_test is not None
@@ -126,10 +156,10 @@ async def _unique_code(repo: TrainingSessionRepository) -> str:
     raise ValidationError("Unable to generate a unique session code")
 
 
-async def _validate_exercises(
+async def _load_active_exercises(
     session: AsyncSession,
     exercise_ids: list[uuid.UUID],
-) -> None:
+) -> dict[uuid.UUID, CognitiveTest]:
     rows = list(
         (
             await session.scalars(
@@ -144,6 +174,51 @@ async def _validate_exercises(
     missing = set(exercise_ids) - found
     if missing:
         raise ValidationError("One or more cognitive exercises are invalid or inactive")
+    return {row.id: row for row in rows}
+
+
+def _requested_exercises(
+    payload: CreateSessionRequest | ReplaceSessionExercisesRequest,
+) -> list[ConfiguredSessionExerciseRequest]:
+    if payload.exercises is not None:
+        return payload.exercises
+    assert payload.exercise_ids is not None
+    return [
+        ConfiguredSessionExerciseRequest(
+            cognitive_test_id=exercise_id,
+            difficulty=Difficulty.MEDIUM,
+            parameters={},
+        )
+        for exercise_id in payload.exercise_ids
+    ]
+
+
+async def _resolve_session_exercises(
+    session: AsyncSession,
+    payload: CreateSessionRequest | ReplaceSessionExercisesRequest,
+) -> list[ResolvedSessionExerciseSelection]:
+    requested = _requested_exercises(payload)
+    tests_by_id = await _load_active_exercises(
+        session,
+        [exercise.cognitive_test_id for exercise in requested],
+    )
+    resolved: list[ResolvedSessionExerciseSelection] = []
+    for exercise in requested:
+        test = tests_by_id.get(exercise.cognitive_test_id)
+        if test is None:
+            raise ValidationError("One or more cognitive exercises are invalid or inactive")
+        snapshot = _resolved_snapshot_payload(
+            test_slug=test.slug,
+            difficulty=exercise.difficulty,
+            parameters=exercise.parameters,
+        )
+        resolved.append(
+            ResolvedSessionExerciseSelection(
+                cognitive_test_id=exercise.cognitive_test_id,
+                configuration=snapshot,
+            )
+        )
+    return resolved
 
 
 async def _assert_can_view_session(
@@ -249,14 +324,8 @@ async def get_session_dashboard(
 
     exercises = sorted(training.exercises, key=lambda e: e.display_order)
     total_ex = len(exercises)
-    slug_by_ex = {
-        ex.id: (ex.cognitive_test.slug if ex.cognitive_test else "")
-        for ex in exercises
-    }
-    name_by_ex = {
-        ex.id: (ex.cognitive_test.name if ex.cognitive_test else "")
-        for ex in exercises
-    }
+    slug_by_ex = {ex.id: (ex.cognitive_test.slug if ex.cognitive_test else "") for ex in exercises}
+    name_by_ex = {ex.id: (ex.cognitive_test.name if ex.cognitive_test else "") for ex in exercises}
 
     dashboard_exercises = [
         SessionDashboardExercise(
@@ -265,6 +334,7 @@ async def get_session_dashboard(
             display_order=ex.display_order,
             slug=slug_by_ex.get(ex.id, ""),
             name=name_by_ex.get(ex.id, ""),
+            configuration=project_session_exercise_configuration(ex.configuration),
         )
         for ex in exercises
     ]
@@ -314,9 +384,7 @@ async def get_session_dashboard(
                 status=_enum_value(sp.status),  # type: ignore[arg-type]
                 completed_tests=completed,
                 total_tests=total_ex,
-                average_score=(
-                    round(sum(scores) / len(scores), 1) if scores else None
-                ),
+                average_score=(round(sum(scores) / len(scores), 1) if scores else None),
                 joined_at=sp.joined_at,
             )
         )
@@ -349,8 +417,7 @@ async def create_session(
 
     for player_id in payload.player_ids:
         await assert_can_access_player(session, user, player_id)
-
-    await _validate_exercises(session, payload.exercise_ids)
+    resolved_exercises = await _resolve_session_exercises(session, payload)
 
     repo = TrainingSessionRepository(session)
     year = datetime.now(UTC).year
@@ -376,7 +443,13 @@ async def create_session(
         )
     await SessionExerciseRepository(session).replace_for_session(
         training.id,
-        payload.exercise_ids,
+        [
+            SessionExerciseCreate(
+                cognitive_test_id=item.cognitive_test_id,
+                configuration=item.configuration,
+            )
+            for item in resolved_exercises
+        ],
     )
     await session.commit()
     loaded = await repo.get_by_id(training.id)
@@ -470,21 +543,21 @@ async def replace_exercises(
     if _enum_value(training.status) != SessionStatus.DRAFT.value:
         raise ValidationError("Exercises can only be changed while draft")
 
-    await _validate_exercises(session, payload.exercise_ids)
+    resolved_exercises = await _resolve_session_exercises(session, payload)
     training_id = training.id
-    # Clear via relationship so cascade delete-orphan does not resurrect rows.
-    training.exercises.clear()
-    await session.flush()
-    for index, test_id in enumerate(payload.exercise_ids):
-        training.exercises.append(
-            SessionExercise(
-                session_id=training_id,
-                cognitive_test_id=test_id,
-                display_order=index,
+    await SessionExerciseRepository(session).replace_for_session(
+        training_id,
+        [
+            SessionExerciseCreate(
+                cognitive_test_id=item.cognitive_test_id,
+                configuration=item.configuration,
             )
-        )
+            for item in resolved_exercises
+        ],
+    )
     training.updated_at = datetime.now(UTC)
     await session.commit()
+    session.expire_all()
     loaded = await repo.get_by_id(training_id)
     assert loaded is not None
     return _serialize_session(loaded)

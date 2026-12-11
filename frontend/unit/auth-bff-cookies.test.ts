@@ -14,7 +14,7 @@ describe("auth BFF cookie options", () => {
   it("marks staff tokens httpOnly", () => {
     expect(staffAccessCookieOptions(900).httpOnly).toBe(true);
     expect(staffRefreshCookieOptions().httpOnly).toBe(true);
-    expect(staffRefreshCookieOptions().path).toBe("/api/bff/auth");
+    expect(staffRefreshCookieOptions().path).toBe("/");
   });
 
   it("keeps CSRF cookie readable for double-submit", () => {

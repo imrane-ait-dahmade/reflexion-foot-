@@ -7,14 +7,12 @@ import {
   DEFAULT_API_TIMEOUT_MS,
   getApiBaseUrl,
 } from "@/lib/api/config";
-import { endpoints } from "@/lib/api/endpoints";
 import {
   ApiError,
   apiErrorFromResponse,
   networkApiError,
 } from "@/lib/api/errors";
 import { tokenStore, type AuthScope } from "@/lib/api/token-store";
-import type { RefreshRequest, TokenResponse } from "@/lib/api/types";
 
 export type ApiAuthMode = AuthScope | "none";
 
@@ -93,37 +91,24 @@ async function parseBody(response: Response): Promise<unknown> {
 
 let refreshInFlight: Promise<string | null> | null = null;
 
+/**
+ * Rotate staff access via Auth BFF cookies (not localStorage refresh body).
+ * Avoids FastAPI refresh-token reuse revocation when proxy already rotated
+ * the httpOnly cookie ahead of a stale localStorage refresh token.
+ */
 async function refreshStaffAccessToken(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
-    const refreshToken = tokenStore.getStaffRefreshToken();
-    if (!refreshToken) return null;
-
-    const payload: RefreshRequest = { refresh_token: refreshToken };
-    const { signal, cleanup } = mergeSignals(undefined, DEFAULT_API_TIMEOUT_MS);
     try {
-      const response = await fetch(buildUrl(endpoints.auth.refresh), {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-        signal,
-      });
-      const data = await parseBody(response);
-      if (!response.ok) {
-        tokenStore.clearStaffTokens();
-        return null;
-      }
-      const tokens = data as TokenResponse;
-      tokenStore.setStaffTokens(tokens.access_token, tokens.refresh_token);
-      return tokens.access_token;
+      // Dynamic import keeps auth-bff client out of pure server bundles when unused.
+      const { authBffClient } = await import("@/lib/api/auth-bff.client");
+      const session = await authBffClient.refresh();
+      return session.access_token;
     } catch {
+      tokenStore.clearStaffTokens();
       return null;
     } finally {
-      cleanup();
       refreshInFlight = null;
     }
   })();
@@ -192,7 +177,8 @@ export async function apiRequest<T>(
       auth === "staff" &&
       !skipRefreshRetry &&
       !path.includes("/auth/refresh") &&
-      !path.includes("/auth/login")
+      !path.includes("/auth/login") &&
+      !path.includes("/api/bff/auth/refresh")
     ) {
       const next = await refreshStaffAccessToken();
       if (next) {

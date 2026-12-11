@@ -8,8 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
-from app.modules.cognitive_engines.application import challenge_service
-from app.modules.cognitive_engines.application import observation_service
+from app.modules.cognitive_engines.application import challenge_service, observation_service
 from app.modules.cognitive_engines.application.schemas import (
     DigitMemoryRequest,
     DualTargetRequest,

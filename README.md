@@ -50,7 +50,7 @@ See [`docs/DOCKER.md`](docs/DOCKER.md). Quick start:
 
 ```bash
 cp .env.example .env
-# fill FRONTEND_DATABASE_URL, BACKEND_DATABASE_URL, JWT_SECRET, BETTER_AUTH_SECRET
+# fill BACKEND_DATABASE_URL, JWT_SECRET, APP_URL
 docker compose up --build
 ```
 

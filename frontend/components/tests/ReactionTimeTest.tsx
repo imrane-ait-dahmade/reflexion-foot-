@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Button } from "@/components/ui/Button";
 import { CountdownOverlay } from "@/components/tests/shared/CountdownOverlay";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
@@ -11,28 +12,77 @@ import { useLeaveGuard } from "@/hooks/useLeaveGuard";
 import { useReactionTimeTest } from "@/hooks/useReactionTimeTest";
 import { formatMs } from "@/lib/format";
 import { SaveResultEffect } from "@/components/sessions/SaveResultEffect";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
+import { REACTION_TIME_SCORING } from "@/lib/tests/reaction-time/config";
 import {
-  REACTION_TIME_CONFIG,
-  REACTION_TIME_SCORING,
-} from "@/lib/tests/reaction-time/config";
-
-const { attempts, minDelayMs, maxDelayMs } = REACTION_TIME_CONFIG;
+  resolveReactionTimeRuntime,
+  type ReactionTimeRuntimeParams,
+} from "@/lib/tests/reaction-time/runtime-config";
 
 type ReactionTimeTestProps = {
   sessionPlayerId?: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated and injected; invalid blocks launch
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export function ReactionTimeTest({
   sessionPlayerId,
   stepIndex,
   stepTotal,
+  configuration,
 }: ReactionTimeTestProps = {}) {
-  const test = useReactionTimeTest();
+  const resolved = useMemo(
+    () => resolveReactionTimeRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <ReactionTimeTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type ReactionTimeTestRuntimeProps = {
+  sessionPlayerId?: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: ReactionTimeRuntimeParams;
+};
+
+function ReactionTimeTestRuntime({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  runtimeParams,
+}: ReactionTimeTestRuntimeProps) {
+  const test = useReactionTimeTest(runtimeParams);
   const countdown = useCountdownStart(test.start);
   const isRunning = test.phase === "running";
   const sessionMode = Boolean(sessionPlayerId);
+  const { attempts, minDelayMs, maxDelayMs } = runtimeParams;
 
   useLeaveGuard(isRunning || countdown.isCounting);
 

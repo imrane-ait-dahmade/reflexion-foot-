@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from app.modules.ai_analysis.application import openai_provider
 from app.modules.ai_analysis.application.config import (
     PROMPT_VERSION,
     estimate_cost_usd,
@@ -19,7 +20,6 @@ from app.modules.ai_analysis.application.context_builder import (
     load_player_attempt_bundle,
     load_session_group_bundle,
 )
-from app.modules.ai_analysis.application import openai_provider
 from app.modules.ai_analysis.application.safeguards import (
     abstention_report,
     validate_scientific_safeguards,

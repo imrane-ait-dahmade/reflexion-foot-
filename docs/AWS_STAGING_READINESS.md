@@ -10,9 +10,8 @@ Internet
    │  :80 (HTTPS later)
    ▼
 EC2 t3.small  /opt/cognitif-connexion/app
-   nginx (published) ──► frontend:3000 (internal)
-                      └► backend:8000  (internal) ──► Neon V2
-   frontend ──► Neon V1 (Better Auth / Drizzle)
+   nginx (published) ──► frontend:3000 (internal, no DB access)
+                      └► backend:8000  (internal) ──► PostgreSQL V2
 ```
 
 - Images: `ghcr.io/<owner>/reflexion-foot-{frontend,backend}:<sha>`
@@ -42,7 +41,7 @@ Default `COMPOSE_DIR=/opt/cognitif-connexion/app`.
 | SG-EC2 | Inbound `80` (and `443` later); **no** SSH `0.0.0.0/0` |
 | GHCR on host | `docker login ghcr.io` with `read:packages` once |
 | `.env` | Present before first deploy |
-| Neon | V1 URL for frontend, **separate** V2 URL for backend |
+| PostgreSQL | Single `BACKEND_DATABASE_URL` (V2 only) |
 
 Do not share SG/VPC rules with Mr Arbitre.
 
@@ -99,11 +98,10 @@ See [`ENVIRONMENT.md`](ENVIRONMENT.md) and root `.env.example`.
 
 Critical:
 
-- `FRONTEND_DATABASE_URL` = Neon **V1**
-- `BACKEND_DATABASE_URL` = Neon **V2**
-- `BETTER_AUTH_URL` = real public staging URL
-- `BETTER_AUTH_SECRET` / `JWT_SECRET` = independent random secrets
-- `AI_ANALYSIS_ENABLED=false` by default; `OPENAI_API_KEY` optional
+- `BACKEND_DATABASE_URL` = PostgreSQL **V2** (accessed by backend only)
+- `APP_URL` = real public staging URL
+- `JWT_SECRET` = strong random secret (≥32 chars)
+- `AI_ANALYSIS_ENABLED=false` by default; `OPENAI_API_KEY` optional (backend)
 
 Deploy script **never** overwrites secrets other than `IMAGE_TAG`.
 
@@ -163,8 +161,8 @@ bash deploy/scripts/deploy-on-ec2.sh
 1. **GitHub vars / OIDC role** not created by this repo — operator must set them.
 2. **EC2 `.env` and GHCR login** are manual one-time steps.
 3. **First compose up runs Alembic** against Neon V2 — ensure V2 URL is correct before enabling deploy vars.
-4. Frontend still uses **Neon serverless driver** — OK for Neon staging; RDS cutover needs a later driver change.
+4. *(Resolved in Stabilization Sprint 02)* Frontend Neon/Better Auth/Drizzle dependencies removed; frontend has no direct DB access.
 5. CI and Docker frontend builds use **`npm ci` only**; keep `frontend/package-lock.json` in sync with `package.json`.
 6. t3.small RAM is tight; watch OOM under build-less pull-only deploys.
-7. No domain/HTTPS yet — set `BETTER_AUTH_URL` to the real public HTTP origin in use.
+7. No domain/HTTPS yet — set `APP_URL` to the real public HTTP origin in use.
 8. This readiness pass **did not** deploy and **did not** migrate Neon.

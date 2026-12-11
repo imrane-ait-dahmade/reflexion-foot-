@@ -85,24 +85,6 @@ export const authBffClient = {
     return session;
   },
 
-  async register(
-    fullName: string,
-    email: string,
-    password: string,
-  ): Promise<BffAuthSession> {
-    const session = await bffFetch<BffAuthSession>("/api/bff/auth/register", {
-      method: "POST",
-      csrf: true,
-      body: JSON.stringify({
-        full_name: fullName,
-        email,
-        password,
-      }),
-    });
-    hydrateTokenStore(session);
-    return session;
-  },
-
   async refresh(): Promise<BffAuthSession> {
     const session = await bffFetch<BffAuthSession>("/api/bff/auth/refresh", {
       method: "POST",

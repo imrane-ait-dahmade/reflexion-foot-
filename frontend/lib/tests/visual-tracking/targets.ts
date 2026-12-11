@@ -1,8 +1,10 @@
 import { randomInt, sampleUniqueInts } from "../random";
 import { VISUAL_TRACKING_CONFIG } from "./config";
 
-export function createTrackingNumbers() {
-  const { itemCount, minNumber, maxNumber } = VISUAL_TRACKING_CONFIG;
+export function createTrackingNumbers(
+  itemCount: number = VISUAL_TRACKING_CONFIG.itemCount,
+) {
+  const { minNumber, maxNumber } = VISUAL_TRACKING_CONFIG;
   const numbers = sampleUniqueInts(itemCount, minNumber, maxNumber);
   return { numbers, targetNumber: numbers[randomInt(0, numbers.length - 1)] };
 }

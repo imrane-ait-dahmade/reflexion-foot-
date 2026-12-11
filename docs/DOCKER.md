@@ -4,12 +4,12 @@
 
 | Service | Image | Role |
 |---------|--------|------|
-| `frontend` | Next.js 16 standalone (Node 22) | UI + V1 route handlers / Better Auth |
-| `backend` | FastAPI + uvicorn (Python 3.12) | API `/api/v1` |
+| `frontend` | Next.js 16 standalone (Node 22) | UI + Auth BFF cookies + `/api/v1` rewrite |
+| `backend` | FastAPI + uvicorn (Python 3.12) | API `/api/v1` (single PostgreSQL V2 DB) |
 | `migrate` | same as backend | one-shot `alembic upgrade head` (V2 DB only) |
 | `nginx` | nginx-unprivileged | HTTP reverse proxy (`80→8080`) |
 
-No Postgres/Redis containers. Use **Neon** for tests (two DBs). RDS is the future AWS target.
+No Postgres/Redis containers. Use **Neon** (or RDS) for PostgreSQL V2.
 
 ## Files
 
@@ -23,8 +23,7 @@ No Postgres/Redis containers. Use **Neon** for tests (two DBs). RDS is the futur
 
 ```bash
 cp .env.example .env
-# Set FRONTEND_DATABASE_URL (Neon V1) and BACKEND_DATABASE_URL (Neon V2)
-# Set JWT_SECRET (>=32 chars) and BETTER_AUTH_SECRET
+# Set BACKEND_DATABASE_URL (PostgreSQL V2) and JWT_SECRET (>=32 chars)
 
 docker compose up --build
 ```

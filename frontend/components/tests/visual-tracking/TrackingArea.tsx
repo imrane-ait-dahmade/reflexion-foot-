@@ -8,6 +8,7 @@ import {
   findPressedItem,
   stepMovingItems,
   type AreaSize,
+  type MotionSpeedParams,
   type MovingItem,
 } from "@/lib/tests/visual-tracking/motion";
 
@@ -25,6 +26,9 @@ type TrackingAreaProps = {
   targetNumber: number | null;
   running: boolean;
   onPress: (value: number) => void;
+  /** Coach-configurable speeds from the session snapshot (or legacy defaults). */
+  minSpeed?: number;
+  maxSpeed?: number;
 };
 
 function applyPositions(
@@ -48,11 +52,15 @@ export const TrackingArea = memo(function TrackingArea({
   targetNumber,
   running,
   onPress,
+  minSpeed = VISUAL_TRACKING_CONFIG.minSpeed,
+  maxSpeed = VISUAL_TRACKING_CONFIG.maxSpeed,
 }: TrackingAreaProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const elementsRef = useRef<(HTMLSpanElement | null)[]>([]);
   const itemsRef = useRef<MovingItem[]>([]);
   const areaRef = useRef<AreaSize>({ width: 0, height: 0 });
+  const speedsRef = useRef<MotionSpeedParams>({ minSpeed, maxSpeed });
+  speedsRef.current = { minSpeed, maxSpeed };
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -61,9 +69,13 @@ export const TrackingArea = memo(function TrackingArea({
       width: container.clientWidth,
       height: container.clientHeight,
     };
-    itemsRef.current = createMovingItems(numbers, areaRef.current);
+    itemsRef.current = createMovingItems(
+      numbers,
+      areaRef.current,
+      speedsRef.current,
+    );
     applyPositions(itemsRef.current, elementsRef.current);
-  }, [numbers]);
+  }, [numbers, minSpeed, maxSpeed]);
 
   useEffect(() => {
     const container = containerRef.current;

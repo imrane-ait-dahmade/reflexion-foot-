@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { CountdownOverlay } from "@/components/tests/shared/CountdownOverlay";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
@@ -11,14 +11,14 @@ import { useCountdownStart } from "@/hooks/useCountdownStart";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
 import { usePeripheralVisionTest } from "@/hooks/usePeripheralVisionTest";
 import { formatMs, formatPercent, formatSeconds } from "@/lib/format";
+import { PERIPHERAL_VISION_SCORING } from "@/lib/tests/peripheral-vision/config";
 import {
-  PERIPHERAL_VISION_CONFIG,
-  PERIPHERAL_VISION_SCORING,
-} from "@/lib/tests/peripheral-vision/config";
+  resolvePeripheralVisionRuntime,
+  type PeripheralVisionRuntimeParams,
+} from "@/lib/tests/peripheral-vision/runtime-config";
 import { SaveResultEffect } from "@/components/sessions/SaveResultEffect";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
 import type { Side } from "@/lib/tests/peripheral-vision/types";
-
-const { durationMs, stimulusVisibleMs } = PERIPHERAL_VISION_CONFIG;
 
 const DISCLAIMER =
   "Exercice de performance, pas un bilan médical ou ophtalmologique.";
@@ -34,17 +34,66 @@ type PeripheralVisionTestProps = {
   sessionPlayerId?: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated and injected; invalid blocks launch
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export function PeripheralVisionTest({
   sessionPlayerId,
   stepIndex,
   stepTotal,
+  configuration,
 }: PeripheralVisionTestProps = {}) {
-  const test = usePeripheralVisionTest();
+  const resolved = useMemo(
+    () => resolvePeripheralVisionRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <PeripheralVisionTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type PeripheralVisionTestRuntimeProps = {
+  sessionPlayerId?: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: PeripheralVisionRuntimeParams;
+};
+
+function PeripheralVisionTestRuntime({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  runtimeParams,
+}: PeripheralVisionTestRuntimeProps) {
+  const test = usePeripheralVisionTest(runtimeParams);
   const countdown = useCountdownStart(test.start);
   const isRunning = test.phase === "running";
   const sessionMode = Boolean(sessionPlayerId);
+  const { durationMs, stimulusVisibleMs } = runtimeParams;
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [, startTransition] = useTransition();
   const prev = useRef({

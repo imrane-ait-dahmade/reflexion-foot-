@@ -1,7 +1,7 @@
 # Local development / smoke-test stack
-# Databases: Neon (external) — no Postgres container.
+# Database: PostgreSQL V2 (external Neon or RDS, backend-only) — no Postgres container.
 # Usage:
-#   cp .env.example .env   # fill Neon + secrets
+#   cp .env.example .env   # fill BACKEND_DATABASE_URL + JWT_SECRET
 #   docker compose up --build
 
 name: cognitif-connexion-foot
@@ -74,12 +74,7 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
         FASTAPI_PROXY_TARGET: http://backend:8000
     environment:
-      DATABASE_URL: ${FRONTEND_DATABASE_URL}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost}
-      AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      APP_URL: ${APP_URL:-http://localhost}
       FASTAPI_PROXY_TARGET: http://backend:8000
       HOSTNAME: 0.0.0.0
       PORT: "3000"

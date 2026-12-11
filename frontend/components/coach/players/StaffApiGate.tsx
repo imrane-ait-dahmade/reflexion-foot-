@@ -14,7 +14,7 @@ type StaffApiGateProps = {
 };
 
 /**
- * Connects coach UI to FastAPI staff JWT without replacing Better Auth page access.
+ * Re-authenticates the staff FastAPI JWT session when localStorage tokens are missing/expired.
  */
 export function StaffApiGate({ checking, error, onLogin }: StaffApiGateProps) {
   const [email, setEmail] = useState("");
@@ -56,8 +56,8 @@ export function StaffApiGate({ checking, error, onLogin }: StaffApiGateProps) {
         </div>
         <CardTitle>API staff requise</CardTitle>
         <CardDescription>
-          La gestion des joueurs utilise FastAPI (JWT). Connecte un compte staff
-          V2 — distinct de la session entraîneur Better Auth.
+          La session API FastAPI (JWT) est expirée ou absente. Reconnecte un
+          compte staff pour continuer.
         </CardDescription>
       </CardHeader>
 

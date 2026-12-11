@@ -1,18 +1,14 @@
 /**
  * Server-side coach session via FastAPI Auth BFF (httpOnly cookies).
- * Replaces Better Auth + Drizzle `users` lookup for page/API guards.
+ *
+ * IMPORTANT: This module runs in Server Components. It must NEVER mutate
+ * cookies (set/clear). Silent refresh + Set-Cookie happens in `proxy.ts`
+ * and in Route Handlers under `/api/bff/auth/*`.
  */
 
 import { endpoints } from "@/lib/api/endpoints";
-import type { TokenResponse, UserResponse } from "@/lib/api/types";
-import {
-  getStaffAccessTokenFromCookies,
-  getStaffRefreshTokenFromCookies,
-} from "@/lib/server/auth/session";
-import {
-  clearStaffAuthCookies,
-  setStaffAuthCookies,
-} from "@/lib/server/auth/set-staff-cookies";
+import type { UserResponse } from "@/lib/api/types";
+import { getStaffAccessTokenFromCookies } from "@/lib/server/auth/session";
 import {
   ServerFastApiError,
   serverFastApiFetch,
@@ -22,7 +18,7 @@ import {
 const COACH_AREA_ROLES = new Set(["coach", "admin"]);
 
 export type CoachRecord = {
-  /** FastAPI staff user id (UUID string). Not a Drizzle V1 id. */
+  /** FastAPI staff user id (UUID string). */
   id: string;
   displayName: string;
   email: string;
@@ -52,22 +48,6 @@ function isCoachAreaUser(user: UserResponse): boolean {
   return (user.roles ?? []).some((role) => COACH_AREA_ROLES.has(role));
 }
 
-async function refreshStaffSession(): Promise<UserResponse | null> {
-  const refresh = await getStaffRefreshTokenFromCookies();
-  if (!refresh) return null;
-  try {
-    const tokens = await serverFastApiFetch<TokenResponse>(endpoints.auth.refresh, {
-      method: "POST",
-      body: { refresh_token: refresh },
-    });
-    await setStaffAuthCookies(tokens);
-    return tokens.user;
-  } catch {
-    await clearStaffAuthCookies();
-    return null;
-  }
-}
-
 async function loadStaffUser(): Promise<UserResponse | null> {
   const access = await getStaffAccessTokenFromCookies();
   if (!access) return null;
@@ -77,8 +57,10 @@ async function loadStaffUser(): Promise<UserResponse | null> {
       accessToken: access,
     });
   } catch (err) {
+    // Do not refresh or clear cookies here — RSC cannot mutate cookies.
+    // proxy.ts refreshes before the page runs when only refresh remains.
     if (err instanceof ServerFastApiError && err.status === 401) {
-      return refreshStaffSession();
+      return null;
     }
     throw err;
   }
@@ -86,7 +68,6 @@ async function loadStaffUser(): Promise<UserResponse | null> {
 
 /**
  * Authenticated FastAPI staff user allowed in the coach area, or null.
- * Does not use Better Auth or Neon/Drizzle.
  * Soft-fails (null) on backend/network errors so public pages never crash.
  */
 export async function requireCoach(): Promise<CoachAuth | null> {
@@ -97,11 +78,4 @@ export async function requireCoach(): Promise<CoachAuth | null> {
   } catch {
     return null;
   }
-}
-
-/** @deprecated Use requireCoach().user — kept for transitional imports. */
-export async function getAuthSession() {
-  const auth = await requireCoach();
-  if (!auth) return null;
-  return { user: auth.user };
 }

@@ -10,6 +10,7 @@ import { tokenStore } from "@/lib/api/token-store";
 import type {
   CompleteExerciseRequest,
   PlayerSessionProgressResponse,
+  SessionExerciseConfigurationResponse,
 } from "@/lib/api/types";
 import type { TestSlug } from "@/lib/db/types";
 import {
@@ -17,6 +18,20 @@ import {
   savePlayerSession,
   type PlayerSessionState,
 } from "@/lib/sessions/player-session";
+
+export type PlayerProgressExerciseView = {
+  sessionExerciseId: string;
+  testSlug: string;
+  name: string;
+  completed: boolean;
+  displayOrder: number;
+  /**
+   * Public snapshot projection from the API.
+   * `null` means a historical session without a persisted snapshot.
+   * Never synthesized as Medium or any other default.
+   */
+  configuration: SessionExerciseConfigurationResponse | null;
+};
 
 export type PlayerProgressView = {
   session: {
@@ -26,18 +41,56 @@ export type PlayerProgressView = {
     status: string;
     endsAt: string | null;
   };
-  exercises: Array<{
-    sessionExerciseId: string;
-    testSlug: string;
-    name: string;
-    completed: boolean;
-    displayOrder: number;
-  }>;
+  exercises: PlayerProgressExerciseView[];
   completedCount: number;
   totalCount: number;
   nextExercise: string | null;
   allDone: boolean;
 };
+
+/**
+ * Preserve the API public projection as-is.
+ * Missing / null / undefined stay null; never invent a Medium snapshot.
+ */
+export function preserveExerciseConfiguration(
+  configuration: SessionExerciseConfigurationResponse | null | undefined,
+): SessionExerciseConfigurationResponse | null {
+  return configuration ?? null;
+}
+
+export function findProgressExercise(
+  progress: PlayerProgressView,
+  testSlug: string,
+): PlayerProgressExerciseView | null {
+  return progress.exercises.find((ex) => ex.testSlug === testSlug) ?? null;
+}
+
+/**
+ * Snapshot received by SessionTestRunner for the current slug.
+ * Returns null for historical sessions without a persisted snapshot.
+ */
+export function resolveRunnerConfiguration(
+  progress: PlayerProgressView,
+  testSlug: string,
+): SessionExerciseConfigurationResponse | null {
+  return findProgressExercise(progress, testSlug)?.configuration ?? null;
+}
+
+/** Phase 3.0 DOM transport markers — no exercise injection. */
+export function sessionExerciseTransportAttrs(
+  configuration: SessionExerciseConfigurationResponse | null,
+): {
+  "data-exercise-configuration": "null" | "present";
+  "data-configuration-hash"?: string;
+} {
+  return {
+    "data-exercise-configuration":
+      configuration === null ? "null" : "present",
+    ...(configuration?.configuration_hash
+      ? { "data-configuration-hash": configuration.configuration_hash }
+      : {}),
+  };
+}
 
 export function mapPlayerProgress(
   progress: PlayerSessionProgressResponse,
@@ -61,6 +114,7 @@ export function mapPlayerProgress(
       name: ex.name,
       completed: ex.completed,
       displayOrder: ex.display_order,
+      configuration: preserveExerciseConfiguration(ex.configuration),
     })),
     completedCount: progress.completed_count,
     totalCount: exercises.length,

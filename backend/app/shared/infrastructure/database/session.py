@@ -32,6 +32,8 @@ def get_engine() -> AsyncEngine:
             settings.async_database_url(),
             echo=settings.db_echo,
             pool_pre_ping=True,
+            # Recycle before typical Neon idle/proxy cutoffs during long pytest/CI runs.
+            pool_recycle=280,
         )
         _session_factory = async_sessionmaker(
             bind=_engine,

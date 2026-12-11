@@ -10,10 +10,15 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, ValidationError
-from app.modules.cognitive_engines.challenge_token import challenge_secret
 from app.modules.cognitive_engines import digit_memory, dual_target
+from app.modules.cognitive_engines.application.digit_configuration import (
+    EffectiveDigitMemoryConfig,
+    resolve_digit_memory_configuration,
+)
+from app.modules.cognitive_engines.challenge_token import challenge_secret, read_challenge
 from app.modules.test_sessions.application import player_access_service
 from app.modules.test_sessions.application.schemas import CompleteExerciseRequest
+from app.modules.test_sessions.infrastructure.repositories import SessionExerciseRepository
 from app.modules.test_sessions.presentation.deps import PlayerSessionPrincipal
 
 
@@ -43,12 +48,86 @@ async def _resolve_open_exercise(
     return exercise.session_exercise_id
 
 
+async def _load_raw_session_exercise_configuration(
+    session: AsyncSession,
+    session_exercise_id: uuid.UUID,
+) -> dict[str, Any] | None:
+    """Load raw JSONB configuration — never the public projection."""
+
+    row = await SessionExerciseRepository(session).get_by_id(session_exercise_id)
+    if row is None:
+        raise ValidationError("Exercice de séance introuvable.")
+    raw = row.configuration
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValidationError("Configuration Digit Memory invalide.")
+    return raw
+
+
+async def _resolve_digit_runtime_config(
+    session: AsyncSession,
+    session_exercise_id: uuid.UUID,
+) -> EffectiveDigitMemoryConfig:
+    raw = await _load_raw_session_exercise_configuration(session, session_exercise_id)
+    return resolve_digit_memory_configuration(raw)
+
+
+async def _assert_digit_token_authorized(
+    session: AsyncSession,
+    principal: PlayerSessionPrincipal,
+    signed_token: str,
+    secret: str,
+) -> dict[str, Any]:
+    """Verify HMAC token against principal and current session/exercise state."""
+
+    payload = read_challenge(signed_token, secret)
+    if not payload or payload.get("kind") != "digit-memory":
+        raise ValidationError("Jeton invalide.")
+
+    if payload.get("sessionPlayerId") != str(principal.session_player_id):
+        raise ValidationError("Jeton invalide.")
+    if payload.get("sessionId") != str(principal.session_id):
+        raise ValidationError("Jeton invalide.")
+
+    session_exercise_id_raw = payload.get("sessionExerciseId")
+    if not session_exercise_id_raw:
+        raise ValidationError("Jeton invalide.")
+    try:
+        session_exercise_id = uuid.UUID(str(session_exercise_id_raw))
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("Jeton invalide.") from exc
+
+    # Revalidates session in_progress + participation not withdrawn.
+    progress = await player_access_service.get_progress(
+        session,
+        player_id=principal.player_id,
+        session_id=principal.session_id,
+        session_player_id=principal.session_player_id,
+    )
+    exercise = next(
+        (
+            ex
+            for ex in progress.exercises
+            if ex.session_exercise_id == session_exercise_id
+        ),
+        None,
+    )
+    if exercise is None or exercise.slug != "digit-memory":
+        raise ValidationError("Ce test ne fait pas partie de la session.")
+    if exercise.completed:
+        raise ConflictError("Déjà enregistré.")
+
+    return payload
+
+
 async def _persist_result(
     session: AsyncSession,
     principal: PlayerSessionPrincipal,
     *,
     slug: str,
     result: dict[str, Any],
+    session_exercise_id: uuid.UUID | None = None,
 ) -> None:
     progress = await player_access_service.get_progress(
         session,
@@ -56,7 +135,17 @@ async def _persist_result(
         session_id=principal.session_id,
         session_player_id=principal.session_player_id,
     )
-    exercise = next((ex for ex in progress.exercises if ex.slug == slug), None)
+    if session_exercise_id is not None:
+        exercise = next(
+            (
+                ex
+                for ex in progress.exercises
+                if ex.session_exercise_id == session_exercise_id
+            ),
+            None,
+        )
+    else:
+        exercise = next((ex for ex in progress.exercises if ex.slug == slug), None)
     if exercise is None:
         raise ValidationError("Ce test ne fait pas partie de la session.")
     if exercise.completed:
@@ -107,18 +196,26 @@ async def handle_digit_memory(
     now = _now_ms()
 
     if action == "start":
-        await _resolve_open_exercise(session, principal, "digit-memory")
+        session_exercise_id = await _resolve_open_exercise(
+            session, principal, "digit-memory"
+        )
+        config = await _resolve_digit_runtime_config(session, session_exercise_id)
         begun = digit_memory.begin_digit_attempt(
             session_player_id=str(principal.session_player_id),
             session_id=str(principal.session_id),
+            session_exercise_id=str(session_exercise_id),
             now_ms=now,
             secret=secret,
+            levels=config.levels,
+            visible_ms=config.visible_ms,
+            configuration_hash=config.configuration_hash,
         )
         return begun
 
     if action == "digit":
         if not token:
             raise ValidationError("Jeton requis.")
+        await _assert_digit_token_authorized(session, principal, token, secret)
         revealed = digit_memory.reveal_next_digit(token, secret, now)
         if "error" in revealed:
             raise ValidationError(str(revealed["error"]))
@@ -127,6 +224,9 @@ async def handle_digit_memory(
     if action == "answer":
         if not token or answer is None:
             raise ValidationError("Réponse incomplète.")
+        payload = await _assert_digit_token_authorized(
+            session, principal, token, secret
+        )
         graded = digit_memory.answer_digit_sequence(token, answer, secret, now)
         if "error" in graded:
             raise ValidationError(str(graded["error"]))
@@ -142,11 +242,16 @@ async def handle_digit_memory(
             }
         if graded.get("sessionPlayerId") != str(principal.session_player_id):
             raise ValidationError("Jeton invalide.")
+        try:
+            persist_exercise_id = uuid.UUID(str(payload.get("sessionExerciseId")))
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("Jeton invalide.") from exc
         await _persist_result(
             session,
             principal,
             slug="digit-memory",
             result=graded["result"],
+            session_exercise_id=persist_exercise_id,
         )
         metrics = graded["result"]["metrics"]
         return {

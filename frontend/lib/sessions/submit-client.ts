@@ -30,8 +30,17 @@ export type ClientResultPayload = {
   metrics?: Record<string, unknown>;
 };
 
+type SubmitClientResultOutput = {
+  id: string | undefined;
+  progress: ReturnType<typeof mapPlayerProgress>;
+};
+
+const inFlightSubmissions = new Map<string, Promise<SubmitClientResultOutput>>();
+
 /** Submit exercise result to FastAPI V2 observation/complete contract. */
-export async function submitClientResult(payload: ClientResultPayload) {
+export async function submitClientResult(
+  payload: ClientResultPayload,
+): Promise<SubmitClientResultOutput> {
   const stored = loadPlayerSession();
   if (!stored) {
     throw new Error("Session joueur introuvable sur cet appareil.");
@@ -45,41 +54,54 @@ export async function submitClientResult(payload: ClientResultPayload) {
     );
   }
 
-  try {
-    const updated = await apiClient.post<PlayerSessionProgressResponse>(
-      endpoints.playerExercises.observationComplete(payload.testSlug),
-      {
-        score: payload.score,
-        accuracy: payload.accuracy,
-        response_time_ms: Math.max(
-          0,
-          Math.round(payload.durationMs || payload.averageReactionMs),
-        ),
-        correct_answers: payload.correctAnswers,
-        errors: payload.errors,
-        average_reaction_ms: Math.max(0, Math.round(payload.averageReactionMs)),
-        best_reaction_ms: Math.max(0, Math.round(payload.bestReactionMs)),
-        duration_ms: Math.max(0, Math.round(payload.durationMs)),
-        metrics: payload.metrics ?? {},
-      },
-      { auth: "player" },
-    );
-    const progress = mapPlayerProgress(updated, stored.code);
-    return {
-      id: progress.exercises.find((ex) => ex.testSlug === payload.testSlug)
-        ?.sessionExerciseId,
-      progress,
-    };
-  } catch (err) {
-    const message = playerApiErrorMessage(err, "Échec de l'enregistrement.");
-    const lower = message.toLowerCase();
-    if (
-      lower.includes("already") ||
-      lower.includes("déjà") ||
-      lower.includes("already completed")
-    ) {
-      throw new Error("Déjà enregistré.");
-    }
-    throw new Error(message);
+  const dedupeKey = `${payload.sessionPlayerId}:${payload.testSlug}`;
+  const existing = inFlightSubmissions.get(dedupeKey);
+  if (existing) {
+    return existing;
   }
+
+  const request = (async (): Promise<SubmitClientResultOutput> => {
+    try {
+      const updated = await apiClient.post<PlayerSessionProgressResponse>(
+        endpoints.playerExercises.observationComplete(payload.testSlug),
+        {
+          score: payload.score,
+          accuracy: payload.accuracy,
+          response_time_ms: Math.max(
+            0,
+            Math.round(payload.durationMs || payload.averageReactionMs),
+          ),
+          correct_answers: payload.correctAnswers,
+          errors: payload.errors,
+          average_reaction_ms: Math.max(0, Math.round(payload.averageReactionMs)),
+          best_reaction_ms: Math.max(0, Math.round(payload.bestReactionMs)),
+          duration_ms: Math.max(0, Math.round(payload.durationMs)),
+          metrics: payload.metrics ?? {},
+        },
+        { auth: "player" },
+      );
+      const progress = mapPlayerProgress(updated, stored.code);
+      return {
+        id: progress.exercises.find((ex) => ex.testSlug === payload.testSlug)
+          ?.sessionExerciseId,
+        progress,
+      };
+    } catch (err) {
+      const message = playerApiErrorMessage(err, "Échec de l'enregistrement.");
+      const lower = message.toLowerCase();
+      if (
+        lower.includes("already") ||
+        lower.includes("déjà") ||
+        lower.includes("already completed")
+      ) {
+        throw new Error("Déjà enregistré.");
+      }
+      throw new Error(message);
+    } finally {
+      inFlightSubmissions.delete(dedupeKey);
+    }
+  })();
+
+  inFlightSubmissions.set(dedupeKey, request);
+  return request;
 }

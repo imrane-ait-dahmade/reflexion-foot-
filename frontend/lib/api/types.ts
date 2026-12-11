@@ -12,6 +12,7 @@ export type SessionPlayerStatus =
   | "completed"
   | "withdrawn";
 export type AttemptStatus = "in_progress" | "completed" | "abandoned";
+export type ExerciseDifficulty = "easy" | "medium" | "hard";
 export type Gender = "male" | "female" | "other" | "unspecified";
 export type PreferredFoot = "left" | "right" | "both";
 export type TeamRole =
@@ -21,6 +22,22 @@ export type TeamRole =
   | "physiotherapist"
   | "staff"
   | "other";
+
+/**
+ * Public projection of a persisted session exercise snapshot.
+ * Mirrors backend `SessionExerciseConfigurationResponse`.
+ * Intentionally omits `system_parameters` and scoring internals.
+ */
+export type SessionExerciseConfigurationResponse = {
+  slug: string;
+  schema_version: number;
+  exercise_version: string;
+  scoring_version: string;
+  difficulty: ExerciseDifficulty;
+  parameters: Record<string, unknown>;
+  configuration_hash: string;
+  resolved_at: string | null;
+};
 
 /* ——— Auth / users ——— */
 
@@ -371,6 +388,7 @@ export type SessionDashboardExercise = {
   display_order: number;
   slug: string;
   name: string;
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export type SessionDashboardPlayer = {
@@ -426,6 +444,7 @@ export type PlayerExerciseProgressItem = {
   slug: string;
   name: string;
   attempt_status: AttemptStatus | null;
+  configuration?: SessionExerciseConfigurationResponse | null;
   completed: boolean;
 };
 

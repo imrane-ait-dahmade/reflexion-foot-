@@ -40,13 +40,11 @@ def main() -> None:
         "ACCESS_TOKEN_EXPIRE_MINUTES": "15",
         "REFRESH_TOKEN_EXPIRE_DAYS": "14",
         "DB_ECHO": "false",
-        "FRONTEND_DATABASE_URL": get(fe, "DATABASE_URL"),
-        "BETTER_AUTH_SECRET": get(fe, "BETTER_AUTH_SECRET"),
-        "BETTER_AUTH_URL": "http://localhost:8088",
+        "APP_URL": "http://localhost:8088",
         "NEXT_PUBLIC_API_URL": "",
         "AI_ANALYSIS_ENABLED": "true",
-        "OPENAI_API_KEY": get(fe, "OPENAI_API_KEY") or get(be, "OPENAI_API_KEY"),
-        "OPENAI_MODEL": get(fe, "OPENAI_MODEL") or get(be, "OPENAI_MODEL") or "gpt-4.1-mini",
+        "OPENAI_API_KEY": get(be, "OPENAI_API_KEY") or get(fe, "OPENAI_API_KEY"),
+        "OPENAI_MODEL": get(be, "OPENAI_MODEL") or get(fe, "OPENAI_MODEL") or "gpt-4.1-mini",
         "AI_ANALYSIS_TIMEOUT_SECONDS": "90",
         "AI_ANALYSIS_MAX_RETRIES": "1",
     }
@@ -54,10 +52,8 @@ def main() -> None:
     missing = [k for k, v in vals.items() if not v and k not in optional]
     print("missing", missing)
     print("has_backend_db", bool(vals["BACKEND_DATABASE_URL"]))
-    print("has_frontend_db", bool(vals["FRONTEND_DATABASE_URL"]))
     print("has_jwt", bool(vals["JWT_SECRET"]))
     print("has_openai", bool(vals["OPENAI_API_KEY"]))
-    print("has_better_auth", bool(vals["BETTER_AUTH_SECRET"]))
     out.write_text("\n".join(f"{k}={v}" for k, v in vals.items()) + "\n", encoding="utf-8")
     print("wrote", out, "bytes", out.stat().st_size)
 

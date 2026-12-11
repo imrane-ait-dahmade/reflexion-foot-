@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { Button } from "@/components/ui/Button";
 import { CountdownOverlay } from "@/components/tests/shared/CountdownOverlay";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
@@ -16,14 +17,13 @@ import {
   formatSeconds,
 } from "@/lib/format";
 import { SaveResultEffect } from "@/components/sessions/SaveResultEffect";
+import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
+import { VISUAL_MEMORY_SCORING } from "@/lib/tests/visual-memory/config";
 import {
-  VISUAL_MEMORY_CELL_COUNT,
-  VISUAL_MEMORY_CONFIG,
-  VISUAL_MEMORY_SCORING,
-} from "@/lib/tests/visual-memory/config";
-
-const { gridColumns, gridRows, targetsPerRound, memorizeMs, durationMs } =
-  VISUAL_MEMORY_CONFIG;
+  resolveVisualMemoryRuntime,
+  visualMemoryCellCount,
+  type VisualMemoryRuntimeParams,
+} from "@/lib/tests/visual-memory/runtime-config";
 
 const NO_CELLS: number[] = [];
 
@@ -31,18 +31,74 @@ type VisualMemoryTestProps = {
   sessionPlayerId?: string;
   stepIndex?: number;
   stepTotal?: number;
+  /**
+   * Public session snapshot projection.
+   * - `null` / omitted → historical legacy constants
+   * - present → validated and injected; invalid blocks launch
+   */
+  configuration?: SessionExerciseConfigurationResponse | null;
 };
 
 export function VisualMemoryTest({
   sessionPlayerId,
   stepIndex,
   stepTotal,
+  configuration,
 }: VisualMemoryTestProps = {}) {
-  const test = useVisualMemoryTest();
+  const resolved = useMemo(
+    () => resolveVisualMemoryRuntime(configuration),
+    [configuration],
+  );
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <VisualMemoryTestRuntime
+      sessionPlayerId={sessionPlayerId}
+      stepIndex={stepIndex}
+      stepTotal={stepTotal}
+      runtimeParams={resolved.params}
+    />
+  );
+}
+
+type VisualMemoryTestRuntimeProps = {
+  sessionPlayerId?: string;
+  stepIndex?: number;
+  stepTotal?: number;
+  runtimeParams: VisualMemoryRuntimeParams;
+};
+
+function VisualMemoryTestRuntime({
+  sessionPlayerId,
+  stepIndex,
+  stepTotal,
+  runtimeParams,
+}: VisualMemoryTestRuntimeProps) {
+  const test = useVisualMemoryTest(runtimeParams);
   const countdown = useCountdownStart(test.start);
   const isRunning = test.phase === "running";
   const isMemorizing = isRunning && test.roundPhase === "memorize";
   const sessionMode = Boolean(sessionPlayerId);
+  const {
+    gridColumns,
+    gridRows,
+    targetsPerRound,
+    memorizeMs,
+    durationMs,
+  } = runtimeParams;
+  const cellCount = visualMemoryCellCount(runtimeParams);
   const remainingToFind =
     isRunning && !isMemorizing
       ? Math.max(0, targetsPerRound - test.selected.length)
@@ -144,7 +200,7 @@ export function VisualMemoryTest({
               allowCancel={!sessionMode}
             />
             <MemoryGrid
-              cellCount={VISUAL_MEMORY_CELL_COUNT}
+              cellCount={cellCount}
               columns={gridColumns}
               highlighted={isMemorizing ? test.targets : NO_CELLS}
               selected={isRunning ? test.selected : NO_CELLS}

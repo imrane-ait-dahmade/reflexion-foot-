@@ -133,11 +133,7 @@ async def load_session_group_bundle(
     from app.modules.cognitive_tests.infrastructure.models import SessionExercise as SE
 
     exercise_count = len(
-        list(
-            (
-                await session.scalars(select(SE).where(SE.session_id == training_session_id))
-            ).all()
-        )
+        list((await session.scalars(select(SE).where(SE.session_id == training_session_id))).all())
     )
 
     group_players: list[dict[str, Any]] = []
@@ -152,9 +148,7 @@ async def load_session_group_bundle(
                 continue
             exercise = attempt.session_exercise
             slug = (
-                exercise.cognitive_test.slug
-                if exercise and exercise.cognitive_test
-                else "unknown"
+                exercise.cognitive_test.slug if exercise and exercise.cognitive_test else "unknown"
             )
             source_attempt_ids.append(str(attempt.id))
             tests.append(

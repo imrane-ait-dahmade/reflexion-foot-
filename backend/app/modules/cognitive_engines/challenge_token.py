@@ -34,8 +34,12 @@ def _b64url_decode(value: str) -> bytes:
 
 
 def sign_challenge(payload: dict[str, Any], secret: str) -> str:
-    body = _b64url_encode(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-    mac = _b64url_encode(hmac.new(secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest())
+    body = _b64url_encode(
+        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
+    mac = _b64url_encode(
+        hmac.new(secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
+    )
     return f"{body}.{mac}"
 
 

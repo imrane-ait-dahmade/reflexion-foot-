@@ -37,8 +37,8 @@ export function staffAccessCookieOptions(maxAgeSeconds: number): CookieOptions {
 export function staffRefreshCookieOptions(
   maxAgeSeconds = 60 * 60 * 24 * 14,
 ): CookieOptions {
-  // Path `/` so RSC `requireCoach()` can rotate after access JWT expiry
-  // (browser would not send a path-scoped `/api/bff/auth` cookie on `/coach`).
+  // Path `/` so `proxy.ts` can read/rotate refresh on `/coach/*` navigations
+  // (a path-scoped `/api/bff/auth` cookie would not be sent on page requests).
   return {
     httpOnly: true,
     secure: isProd(),
