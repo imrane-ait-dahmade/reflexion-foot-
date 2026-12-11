@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
@@ -10,7 +10,12 @@ import {
   challengeEnginesService,
 } from "@/lib/api/challenge-engines.service";
 import { isApiError } from "@/lib/api/errors";
+import type {
+  ExerciseConfigurationStatus,
+  SessionExerciseConfigurationResponse,
+} from "@/lib/api/types";
 import { DUAL_HIGHLIGHT_MS } from "@/lib/tests/dual-target-tracking/config";
+import { resolveDualTargetRuntime } from "@/lib/tests/dual-target-tracking/runtime-config";
 import {
   createOrbs,
   stepOrbs,
@@ -22,6 +27,8 @@ type DualTargetTrackingTestProps = {
   sessionId: string;
   stepIndex?: number;
   stepTotal?: number;
+  configuration?: SessionExerciseConfigurationResponse | null;
+  configurationStatus?: ExerciseConfigurationStatus;
 };
 
 type Challenge = {
@@ -30,15 +37,17 @@ type Challenge = {
   objects: number;
   durationMs: number;
   speed: number;
+  highlightMs: number;
 };
 
 type Phase = "intro" | "highlight" | "move" | "pick" | "saving" | "error";
 
 export function DualTargetTrackingTest({
-  sessionPlayerId: _sessionPlayerId,
   sessionId,
   stepIndex,
   stepTotal,
+  configuration,
+  configurationStatus,
 }: DualTargetTrackingTestProps) {
   const router = useRouter();
   const tokenRef = useRef("");
@@ -51,6 +60,10 @@ export function DualTargetTrackingTest({
   const [message, setMessage] = useState("");
   const busy = useRef(false);
   const highlightTimer = useRef<number | null>(null);
+  const resolved = useMemo(
+    () => resolveDualTargetRuntime(configuration, configurationStatus),
+    [configuration, configurationStatus],
+  );
 
   useLeaveGuard(phase === "highlight" || phase === "move" || phase === "pick");
 
@@ -100,17 +113,34 @@ export function DualTargetTrackingTest({
     tokenRef.current = token;
     setChallenge(publicChallenge);
     setHighlight(highlightIds);
-    const created = createOrbs(sessionId, next.level);
+    const created = createOrbs(sessionId, next.level, {
+      objects: next.objects,
+      speed: next.speed,
+    });
     orbsRef.current = created;
     setOrbs(created);
     setSelected([]);
     setPhase("highlight");
     if (highlightTimer.current != null) window.clearTimeout(highlightTimer.current);
+    const highlightMs = next.highlightMs ?? DUAL_HIGHLIGHT_MS;
     highlightTimer.current = window.setTimeout(() => {
       setHighlight([]);
       setPhase("move");
-    }, DUAL_HIGHLIGHT_MS);
+    }, highlightMs);
   };
+
+  if (!resolved.ok) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-danger/40 bg-surface p-5">
+        <p className="font-semibold text-danger">Configuration invalide</p>
+        <p className="text-sm text-muted">{resolved.error}</p>
+        <p className="text-sm text-muted">
+          Cet exercice ne peut pas démarrer avec cette configuration. Contacte
+          ton entraîneur.
+        </p>
+      </section>
+    );
+  }
 
   const start = async () => {
     if (busy.current) return;

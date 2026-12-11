@@ -103,10 +103,6 @@ export function PlayerFilters({
           </SelectContent>
         </Select>
       </label>
-
-      <p className="sm:col-span-3 text-xs text-muted">
-        Club et catégorie joueur : non exposés par FastAPI — filtres indisponibles.
-      </p>
     </div>
   );
 }

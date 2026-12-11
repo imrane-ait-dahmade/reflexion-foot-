@@ -66,24 +66,32 @@ def _parse_difficulty(value: Difficulty | str) -> Difficulty:
         raise ValidationError(f"Invalid difficulty '{value}'; expected easy|medium|hard") from exc
 
 
-def _hash_payload(
+def compute_configuration_hash(
     *,
-    definition: ExerciseDefinition,
-    difficulty: Difficulty,
-    parameters: dict[str, Any],
-    system_parameters: dict[str, Any],
-) -> dict[str, Any]:
-    """Fields included in the hash — never timestamps or random values."""
+    exercise_slug: str,
+    difficulty: str,
+    schema_version: int,
+    exercise_version: str,
+    scoring_version: str,
+    parameters: Mapping[str, Any],
+    system_parameters: Mapping[str, Any],
+) -> str:
+    """Canonical configuration hash — never timestamps or random values.
 
-    return {
-        "difficulty": difficulty.value,
-        "exercise_slug": definition.slug,
-        "exercise_version": definition.exercise_version,
-        "parameters": parameters,
-        "schema_version": definition.schema_version,
-        "scoring_version": definition.scoring_version,
-        "system_parameters": system_parameters,
-    }
+    Shared by the resolver and by persisted-snapshot consistency checks.
+    """
+
+    return configuration_hash(
+        {
+            "difficulty": difficulty,
+            "exercise_slug": exercise_slug,
+            "exercise_version": exercise_version,
+            "parameters": deep_thaw(parameters),
+            "schema_version": schema_version,
+            "scoring_version": scoring_version,
+            "system_parameters": deep_thaw(system_parameters),
+        }
+    )
 
 
 def resolve_configuration(
@@ -129,13 +137,14 @@ def resolve_configuration(
     parameters = validated.model_dump(mode="json")
     system_parameters = deep_thaw(definition.system_parameters)
 
-    digest = configuration_hash(
-        _hash_payload(
-            definition=definition,
-            difficulty=profile,
-            parameters=parameters,
-            system_parameters=system_parameters,
-        )
+    digest = compute_configuration_hash(
+        exercise_slug=definition.slug,
+        difficulty=profile.value,
+        schema_version=definition.schema_version,
+        exercise_version=definition.exercise_version,
+        scoring_version=definition.scoring_version,
+        parameters=parameters,
+        system_parameters=system_parameters,
     )
 
     return ResolvedExerciseConfiguration(

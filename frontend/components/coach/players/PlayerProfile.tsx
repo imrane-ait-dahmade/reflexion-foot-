@@ -286,8 +286,6 @@ export function PlayerProfile({ playerId }: PlayerProfileProps) {
                     : null
                 }
               />
-              <Info label="Club" value={null} unsupported />
-              <Info label="Catégorie" value={null} unsupported />
             </dl>
           </div>
         </div>
@@ -416,22 +414,14 @@ export function PlayerProfile({ playerId }: PlayerProfileProps) {
 function Info({
   label,
   value,
-  unsupported,
 }: {
   label: string;
   value: string | null | undefined;
-  unsupported?: boolean;
 }) {
   return (
     <div>
       <dt className="text-xs tracking-wide text-muted uppercase">{label}</dt>
-      <dd className="mt-1 font-medium">
-        {unsupported ? (
-          <span className="text-muted/80">Non supporté par l’API</span>
-        ) : (
-          value || "—"
-        )}
-      </dd>
+      <dd className="mt-1 font-medium">{value || "—"}</dd>
     </div>
   );
 }

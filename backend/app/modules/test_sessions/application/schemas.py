@@ -172,6 +172,7 @@ class PlayerExerciseProgressItem(BaseModel):
     slug: str
     name: str
     configuration: SessionExerciseConfigurationResponse | None = None
+    configuration_status: Literal["absent", "valid", "invalid"] = "absent"
     attempt_status: AttemptStatusValue | None = None
     completed: bool = False
 

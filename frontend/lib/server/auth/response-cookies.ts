@@ -6,16 +6,14 @@
 import type { NextResponse } from "next/server";
 import type { TokenResponse } from "@/lib/api/types";
 import {
+  AUTH_COOKIE_NAMES,
   CSRF_COOKIE,
   STAFF_ACCESS_COOKIE,
   STAFF_REFRESH_COOKIE,
-  csrfCookieOptions,
-  staffAccessCookieOptions,
-  staffRefreshCookieOptions,
-  clearCookieOptions,
+  authCookieOptions,
+  clearAuthCookieOptions,
+  legacyRefreshCookieClearHeader,
 } from "@/lib/server/auth/cookies";
-
-const REFRESH_MAX_AGE = 60 * 60 * 24 * 14;
 
 /** Lightweight CSRF token for Set-Cookie from Edge/proxy (no Node crypto). */
 function edgeCsrfToken(): string {
@@ -33,23 +31,43 @@ export function applyStaffAuthCookiesToResponse(
   response.cookies.set(
     STAFF_ACCESS_COOKIE,
     tokens.access_token,
-    staffAccessCookieOptions(tokens.expires_in ?? 900),
+    authCookieOptions(STAFF_ACCESS_COOKIE, tokens.expires_in ?? 900),
   );
   response.cookies.set(
     STAFF_REFRESH_COOKIE,
     tokens.refresh_token,
-    staffRefreshCookieOptions(REFRESH_MAX_AGE),
+    authCookieOptions(STAFF_REFRESH_COOKIE),
   );
-  response.cookies.set(CSRF_COOKIE, edgeCsrfToken(), csrfCookieOptions());
+  response.cookies.set(CSRF_COOKIE, edgeCsrfToken(), authCookieOptions(CSRF_COOKIE));
 }
 
+/**
+ * Expire every auth cookie on `/` (same attributes as when set), then the
+ * legacy `/api/bff/auth` refresh cookie via a raw header. Call last: a later
+ * `response.cookies.set` rewrites the Set-Cookie headers from the jar.
+ */
 export function clearStaffAuthCookiesOnResponse(response: NextResponse) {
-  response.cookies.set(STAFF_ACCESS_COOKIE, "", clearCookieOptions("/"));
-  response.cookies.set(STAFF_REFRESH_COOKIE, "", clearCookieOptions("/"));
-  response.cookies.set(STAFF_REFRESH_COOKIE, "", {
-    ...clearCookieOptions("/api/bff/auth"),
-    httpOnly: true,
-  });
+  for (const name of AUTH_COOKIE_NAMES) {
+    response.cookies.set(name, "", clearAuthCookieOptions(name));
+  }
+  response.headers.append("Set-Cookie", legacyRefreshCookieClearHeader());
+}
+
+/** Drop auth cookies from a forwarded request Cookie header. */
+export function stripStaffCookiesFromRequestHeader(
+  existingCookieHeader: string | null,
+): string {
+  if (!existingCookieHeader) return "";
+  const names = new Set<string>(AUTH_COOKIE_NAMES);
+  return existingCookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const eq = part.indexOf("=");
+      return !names.has(eq > 0 ? part.slice(0, eq) : part);
+    })
+    .join("; ");
 }
 
 /**

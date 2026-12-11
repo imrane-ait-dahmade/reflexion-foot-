@@ -9,6 +9,7 @@ import { sessionsService } from "@/lib/api/sessions.service";
 import { tokenStore } from "@/lib/api/token-store";
 import type {
   CompleteExerciseRequest,
+  ExerciseConfigurationStatus,
   PlayerSessionProgressResponse,
   SessionExerciseConfigurationResponse,
 } from "@/lib/api/types";
@@ -31,6 +32,8 @@ export type PlayerProgressExerciseView = {
    * Never synthesized as Medium or any other default.
    */
   configuration: SessionExerciseConfigurationResponse | null;
+  /** Server classification of the raw snapshot (`absent` = historical session). */
+  configurationStatus: ExerciseConfigurationStatus;
 };
 
 export type PlayerProgressView = {
@@ -76,6 +79,51 @@ export function resolveRunnerConfiguration(
   return findProgressExercise(progress, testSlug)?.configuration ?? null;
 }
 
+/**
+ * Keep the server status; older backends omit it, in which case presence of a
+ * projection is reported as `valid` and still goes through strict client validation.
+ */
+export function preserveConfigurationStatus(
+  status: ExerciseConfigurationStatus | null | undefined,
+  configuration: SessionExerciseConfigurationResponse | null | undefined,
+): ExerciseConfigurationStatus {
+  if (status === "absent" || status === "valid" || status === "invalid") {
+    return status;
+  }
+  return configuration ? "valid" : "absent";
+}
+
+export function resolveRunnerConfigurationStatus(
+  progress: PlayerProgressView,
+  testSlug: string,
+): ExerciseConfigurationStatus {
+  return findProgressExercise(progress, testSlug)?.configurationStatus ?? "absent";
+}
+
+/** Exercises whose runner renders its own invalid-configuration state. */
+const SELF_REPORTING_INVALID_CONFIGURATION = new Set([
+  "digit-memory",
+  "dual-target-tracking",
+]);
+
+export const INVALID_CONFIGURATION_BLOCK_MESSAGE =
+  "La configuration de cet exercice est invalide. Il ne peut pas démarrer — contacte ton entraîneur.";
+
+/**
+ * Runner-level block for a snapshot the server classifies as invalid.
+ * Runners must not fall back to legacy defaults when the projection is
+ * `null` or still parses client-side.
+ */
+export function invalidConfigurationBlockMessage(
+  testSlug: string,
+  status: ExerciseConfigurationStatus,
+): string | null {
+  if (status !== "invalid" || SELF_REPORTING_INVALID_CONFIGURATION.has(testSlug)) {
+    return null;
+  }
+  return INVALID_CONFIGURATION_BLOCK_MESSAGE;
+}
+
 /** Phase 3.0 DOM transport markers — no exercise injection. */
 export function sessionExerciseTransportAttrs(
   configuration: SessionExerciseConfigurationResponse | null,
@@ -115,6 +163,10 @@ export function mapPlayerProgress(
       completed: ex.completed,
       displayOrder: ex.display_order,
       configuration: preserveExerciseConfiguration(ex.configuration),
+      configurationStatus: preserveConfigurationStatus(
+        ex.configuration_status,
+        ex.configuration,
+      ),
     })),
     completedCount: progress.completed_count,
     totalCount: exercises.length,

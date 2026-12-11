@@ -28,6 +28,8 @@ export type TeamRole =
  * Mirrors backend `SessionExerciseConfigurationResponse`.
  * Intentionally omits `system_parameters` and scoring internals.
  */
+export type ExerciseConfigurationStatus = "absent" | "valid" | "invalid";
+
 export type SessionExerciseConfigurationResponse = {
   slug: string;
   schema_version: number;
@@ -445,6 +447,8 @@ export type PlayerExerciseProgressItem = {
   name: string;
   attempt_status: AttemptStatus | null;
   configuration?: SessionExerciseConfigurationResponse | null;
+  /** `invalid` means a present snapshot the server refuses — never fall back to defaults. */
+  configuration_status?: ExerciseConfigurationStatus;
   completed: boolean;
 };
 

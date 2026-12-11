@@ -5,7 +5,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ExerciseIntro } from "@/components/tests/shared/ExerciseIntro";
 import { useLeaveGuard } from "@/hooks/useLeaveGuard";
-import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
+import type {
+  ExerciseConfigurationStatus,
+  SessionExerciseConfigurationResponse,
+} from "@/lib/api/types";
 import {
   challengeEngineErrorMessage,
   challengeEnginesService,
@@ -27,6 +30,8 @@ type DigitMemoryTestProps = {
    * Coach parameters are never posted to the challenge API.
    */
   configuration?: SessionExerciseConfigurationResponse | null;
+  /** Server classification; `invalid` blocks even when the projection is `null`. */
+  configurationStatus?: ExerciseConfigurationStatus;
 };
 
 type Phase = "intro" | "showing" | "input" | "saving" | "error";
@@ -40,14 +45,14 @@ function wait(ms: number, signal: { cancelled: boolean }) {
 }
 
 export function DigitMemoryTest({
-  sessionPlayerId,
   stepIndex,
   stepTotal,
   configuration,
+  configurationStatus,
 }: DigitMemoryTestProps) {
   const resolved = useMemo(
-    () => resolveDigitMemoryRuntime(configuration),
-    [configuration],
+    () => resolveDigitMemoryRuntime(configuration, configurationStatus),
+    [configuration, configurationStatus],
   );
 
   if (!resolved.ok) {
@@ -65,7 +70,6 @@ export function DigitMemoryTest({
 
   return (
     <DigitMemoryTestRuntime
-      sessionPlayerId={sessionPlayerId}
       stepIndex={stepIndex}
       stepTotal={stepTotal}
       runtimeParams={resolved.params}
@@ -74,14 +78,12 @@ export function DigitMemoryTest({
 }
 
 type DigitMemoryTestRuntimeProps = {
-  sessionPlayerId: string;
   stepIndex?: number;
   stepTotal?: number;
   runtimeParams: DigitMemoryRuntimeParams;
 };
 
 function DigitMemoryTestRuntime({
-  sessionPlayerId: _sessionPlayerId,
   stepIndex,
   stepTotal,
   runtimeParams,

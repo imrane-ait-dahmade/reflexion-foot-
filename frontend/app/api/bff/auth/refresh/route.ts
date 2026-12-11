@@ -34,13 +34,7 @@ export async function POST(request: Request) {
     await setStaffAuthCookies(tokens);
 
     return NextResponse.json(
-      {
-        user: tokens.user,
-        expires_in: tokens.expires_in,
-        token_type: tokens.token_type,
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-      },
+      { user: tokens.user },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

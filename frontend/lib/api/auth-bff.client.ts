@@ -1,38 +1,17 @@
 /**
- * Browser client for the Auth BFF (httpOnly cookies + tokenStore for apiClient).
+ * Browser client for the Auth BFF. Staff JWTs live only in httpOnly cookies;
+ * responses carry the user profile, never tokens.
  */
 
 import type { UserResponse } from "@/lib/api/types";
 import { notifyStaffTokenChange } from "@/lib/api/staff-token-events";
 import { tokenStore } from "@/lib/api/token-store";
-import { CSRF_COOKIE, CSRF_HEADER } from "@/lib/auth-bff/constants";
+import { CSRF_HEADER } from "@/lib/auth-bff/constants";
+import { ensureCsrf } from "@/lib/auth-bff/csrf-client";
 
 export type BffAuthSession = {
   user: UserResponse;
-  expires_in: number;
-  token_type: string;
-  access_token: string;
-  refresh_token: string;
 };
-
-function readCsrfFromDocument(): string {
-  if (typeof document === "undefined") return "";
-  const prefix = `${CSRF_COOKIE}=`;
-  const match = document.cookie
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix));
-  if (!match) return "";
-  return decodeURIComponent(match.slice(prefix.length));
-}
-
-async function ensureCsrf(): Promise<string> {
-  const existing = readCsrfFromDocument();
-  if (existing) return existing;
-  const res = await fetch("/api/bff/auth/csrf", { credentials: "same-origin" });
-  const data = (await res.json()) as { csrf_token?: string };
-  return data.csrf_token ?? readCsrfFromDocument();
-}
 
 async function bffFetch<T>(
   path: string,
@@ -66,8 +45,9 @@ async function bffFetch<T>(
   return data;
 }
 
-function hydrateTokenStore(session: BffAuthSession) {
-  tokenStore.setStaffTokens(session.access_token, session.refresh_token);
+/** Drop staff tokens an earlier client version stored in localStorage. */
+function onStaffSessionChanged() {
+  tokenStore.clearStaffTokens();
   notifyStaffTokenChange();
 }
 
@@ -81,8 +61,8 @@ export const authBffClient = {
       csrf: true,
       body: JSON.stringify({ email, password }),
     });
-    hydrateTokenStore(session);
-    return session;
+    onStaffSessionChanged();
+    return { user: session.user };
   },
 
   async refresh(): Promise<BffAuthSession> {
@@ -90,8 +70,9 @@ export const authBffClient = {
       method: "POST",
       csrf: true,
     });
-    hydrateTokenStore(session);
-    return session;
+    // Same identity, rotated cookies: no session-change event (avoids re-fetch loops).
+    tokenStore.clearStaffTokens();
+    return { user: session.user };
   },
 
   async logout(): Promise<void> {
@@ -101,8 +82,7 @@ export const authBffClient = {
         csrf: true,
       });
     } finally {
-      tokenStore.clearStaffTokens();
-      notifyStaffTokenChange();
+      onStaffSessionChanged();
     }
   },
 

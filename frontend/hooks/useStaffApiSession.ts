@@ -1,35 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { authBffClient } from "@/lib/api/auth-bff.client";
 import { authService } from "@/lib/api/auth.service";
 import { isApiError } from "@/lib/api/errors";
-import {
-  notifyStaffTokenChange,
-  subscribeStaffTokenChanges,
-} from "@/lib/api/staff-token-events";
-import { tokenStore } from "@/lib/api/token-store";
+import { subscribeStaffTokenChanges } from "@/lib/api/staff-token-events";
 import type { UserResponse } from "@/lib/api/types";
 
 export { notifyStaffTokenChange } from "@/lib/api/staff-token-events";
 
-function getStaffTokenSnapshot() {
-  return tokenStore.getStaffAccessToken();
-}
-
-function getServerSnapshot() {
-  return null as string | null;
-}
-
 /**
- * FastAPI staff JWT session via BFF cookies + localStorage tokenStore.
+ * FastAPI staff session backed by httpOnly BFF cookies. The browser never sees
+ * the JWT: `authService.me()` goes through proxy.ts, and a 401 triggers one
+ * silent BFF refresh inside `apiClient`.
  */
 export function useStaffApiSession() {
-  const accessToken = useSyncExternalStore(
-    subscribeStaffTokenChanges,
-    getStaffTokenSnapshot,
-    getServerSnapshot,
-  );
   const [user, setUser] = useState<UserResponse | null>(null);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,32 +23,20 @@ export function useStaffApiSession() {
     setChecking(true);
     setError(null);
     try {
-      if (!tokenStore.getStaffAccessToken()) {
-        // Cookies may still be valid after a hard refresh cleared localStorage.
-        try {
-          await authBffClient.refresh();
-        } catch {
-          setUser(null);
-          setChecking(false);
-          return null;
-        }
-      }
       const me = await authService.me();
       setUser(me);
       return me;
     } catch (err) {
       setUser(null);
-      if (isApiError(err) && err.code === "authentication_error") {
-        tokenStore.clearStaffTokens();
-        notifyStaffTokenChange();
-      }
-      setError(
-        isApiError(err)
-          ? err.message
-          : err instanceof Error
+      if (!(isApiError(err) && err.code === "authentication_error")) {
+        setError(
+          isApiError(err)
             ? err.message
-            : "Session API indisponible.",
-      );
+            : err instanceof Error
+              ? err.message
+              : "Session API indisponible.",
+        );
+      }
       return null;
     } finally {
       setChecking(false);
@@ -74,7 +47,10 @@ export function useStaffApiSession() {
     queueMicrotask(() => {
       void refreshMe();
     });
-  }, [accessToken, refreshMe]);
+    return subscribeStaffTokenChanges(() => {
+      void refreshMe();
+    });
+  }, [refreshMe]);
 
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
@@ -103,8 +79,7 @@ export function useStaffApiSession() {
   }, []);
 
   return {
-    ready: Boolean(accessToken) && Boolean(user),
-    hasToken: Boolean(accessToken),
+    ready: Boolean(user),
     user,
     checking,
     error,

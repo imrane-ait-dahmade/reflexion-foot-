@@ -49,14 +49,6 @@ export function PlayerCard({ player, teamMap }: PlayerCardProps) {
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-2 text-xs">
-          <div>
-            <dt className="text-muted">Club</dt>
-            <dd className="mt-0.5 font-medium text-muted/80">Non supporté</dd>
-          </div>
-          <div>
-            <dt className="text-muted">Catégorie</dt>
-            <dd className="mt-0.5 font-medium text-muted/80">Non supporté</dd>
-          </div>
           <div className="col-span-2">
             <dt className="text-muted">Équipes</dt>
             <dd className="mt-0.5 font-medium">

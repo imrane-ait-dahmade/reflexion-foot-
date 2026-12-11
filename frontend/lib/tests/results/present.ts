@@ -311,7 +311,11 @@ function dualView(result: PresentableResult, metrics: Record<string, unknown>) {
     ],
     completionStatus:
       metrics.completionStatus === "completed"
-        ? `Terminé — ${DUAL_LEVELS.length} niveaux`
+        ? `Terminé — ${
+            opportunities != null && opportunities > 0 && opportunities % 2 === 0
+              ? opportunities / 2
+              : DUAL_LEVELS.length
+          } niveaux`
         : UNAVAILABLE,
   };
 }

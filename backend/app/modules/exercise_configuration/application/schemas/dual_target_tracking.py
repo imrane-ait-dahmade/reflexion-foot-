@@ -6,8 +6,9 @@ Medium baseline verified against:
 
 Challenge HMAC / target-pair generation remains system-controlled.
 
-Phase 3 note: Hard still declares objects up to 16 while the current challenge
-engine ladder tops at 14 — left unchanged in Phase 1.1 by product scope.
+The challenge engine supports at most 14 objects per level (DUAL_LEVELS).
+Profiles and snapshots must stay inside that limit. A 16-object level is
+rejected; it is never clamped.
 """
 
 from __future__ import annotations
@@ -24,9 +25,12 @@ from app.modules.exercise_configuration.domain.types import (
     ParameterType,
 )
 
+# Engine ceiling. See cognitive_engines.dual_target.MAX_OBJECTS.
+ENGINE_MAX_OBJECTS = 14
+
 
 class DualLevelSpec(CoachParametersModel):
-    objects: int = Field(ge=4, le=24)
+    objects: int = Field(ge=4, le=ENGINE_MAX_OBJECTS)
     duration_ms: int = Field(ge=2_000, le=30_000)
     speed: float = Field(ge=0.05, le=0.5)
 
@@ -116,7 +120,7 @@ PROFILES: dict[Difficulty, dict[str, Any]] = {
                 {"objects": 10, "duration_ms": 7_000, "speed": 0.18},
                 {"objects": 12, "duration_ms": 8_000, "speed": 0.22},
                 {"objects": 14, "duration_ms": 10_000, "speed": 0.25},
-                {"objects": 16, "duration_ms": 12_000, "speed": 0.28},
+                {"objects": 14, "duration_ms": 12_000, "speed": 0.28},
             ]
         ),
         "highlight_ms": 1_400,
@@ -124,9 +128,8 @@ PROFILES: dict[Difficulty, dict[str, Any]] = {
 }
 
 LIMITATIONS: tuple[str, ...] = (
-    "Server challenge engine still hardcodes DUAL_LEVELS until Phase 3+ injection.",
-    "Hard profile allows objects up to 16; current engine ladder tops at 14 "
-    "(Phase 3 compatibility — unchanged in Phase 1.1).",
-    "Target selection integrity and orb collision constants are system-controlled.",
+    "Engine maximum is 14 objects per level. Hard no longer declares a "
+    "16-object level; the last Hard level stays at 14 objects with a higher speed.",
+    "Target count per level, orb radius, and the early-grade slack are system-controlled.",
     "Client motion aesthetics are not fully server-reproducible (documented in audit).",
 )

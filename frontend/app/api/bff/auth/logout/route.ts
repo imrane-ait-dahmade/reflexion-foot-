@@ -5,7 +5,7 @@ import {
   getStaffAccessTokenFromCookies,
   getStaffRefreshTokenFromCookies,
 } from "@/lib/server/auth/session";
-import { clearStaffAuthCookies } from "@/lib/server/auth/set-staff-cookies";
+import { clearStaffAuthCookiesOnResponse } from "@/lib/server/auth/response-cookies";
 import { serverFastApiFetch } from "@/lib/server/backend/fastapi";
 
 export async function POST(request: Request) {
@@ -36,9 +36,10 @@ export async function POST(request: Request) {
     }
   }
 
-  await clearStaffAuthCookies();
-  return NextResponse.json(
+  const response = NextResponse.json(
     { ok: true },
     { headers: { "Cache-Control": "no-store" } },
   );
+  clearStaffAuthCookiesOnResponse(response);
+  return response;
 }

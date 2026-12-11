@@ -29,16 +29,10 @@ export async function POST(request: Request) {
 
     await setStaffAuthCookies(tokens);
 
-    // httpOnly cookies protect RSC/proxy; tokens also returned for same-origin
-    // apiClient (localStorage) so coach UI can call FastAPI without a second login.
+    // Tokens stay in httpOnly cookies only; staff API calls get Authorization
+    // injected server-side by proxy.ts.
     return NextResponse.json(
-      {
-        user: tokens.user,
-        expires_in: tokens.expires_in,
-        token_type: tokens.token_type,
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-      },
+      { user: tokens.user },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {

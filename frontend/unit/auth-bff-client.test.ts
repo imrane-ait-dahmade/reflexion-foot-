@@ -40,17 +40,20 @@ describe("authBffClient", () => {
     expect("register" in authBffClient).toBe(false);
   });
 
-  it("login posts credentials with CSRF header and populates tokenStore", async () => {
+  it("login posts credentials with CSRF header and never stores tokens", async () => {
+    tokenStore.setStaffTokens("legacy-acc", "legacy-ref");
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify(makeSessionPayload("acc-1", "ref-1")), {
+      new Response(JSON.stringify({ user: makeSessionPayload("a", "r").user }), {
         status: 200,
       }),
     );
 
     const session = await authBffClient.login("coach@example.com", "secret1234");
     expect(session.user.email).toBe("coach@example.com");
-    expect(tokenStore.getStaffAccessToken()).toBe("acc-1");
-    expect(tokenStore.getStaffRefreshToken()).toBe("ref-1");
+    expect(Object.keys(session)).toEqual(["user"]);
+    // Legacy localStorage tokens from older clients are purged.
+    expect(tokenStore.getStaffAccessToken()).toBeNull();
+    expect(tokenStore.getStaffRefreshToken()).toBeNull();
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/bff/auth/login");
@@ -58,18 +61,31 @@ describe("authBffClient", () => {
     expect(new Headers(init.headers).get(CSRF_HEADER)).toBe("csrf-tok-1");
   });
 
-  it("refresh posts to /api/bff/auth/refresh and rotates tokenStore", async () => {
+  it("ignores tokens even if an old BFF still returns them", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(makeSessionPayload("acc-1", "ref-1")), {
+        status: 200,
+      }),
+    );
+
+    const session = await authBffClient.login("coach@example.com", "secret1234");
+    expect(session).not.toHaveProperty("access_token");
+    expect(session).not.toHaveProperty("refresh_token");
+    expect(tokenStore.getStaffAccessToken()).toBeNull();
+  });
+
+  it("refresh posts to /api/bff/auth/refresh and returns only the user", async () => {
     tokenStore.setStaffTokens("acc-old", "ref-old");
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify(makeSessionPayload("acc-2", "ref-2")), {
+      new Response(JSON.stringify({ user: makeSessionPayload("a", "r").user }), {
         status: 200,
       }),
     );
 
     const session = await authBffClient.refresh();
-    expect(session.access_token).toBe("acc-2");
-    expect(tokenStore.getStaffAccessToken()).toBe("acc-2");
-    expect(tokenStore.getStaffRefreshToken()).toBe("ref-2");
+    expect(Object.keys(session)).toEqual(["user"]);
+    expect(tokenStore.getStaffAccessToken()).toBeNull();
+    expect(tokenStore.getStaffRefreshToken()).toBeNull();
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/bff/auth/refresh");

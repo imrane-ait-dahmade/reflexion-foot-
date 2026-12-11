@@ -5,11 +5,64 @@ import type {
 } from "@/lib/api/types";
 import {
   findProgressExercise,
+  INVALID_CONFIGURATION_BLOCK_MESSAGE,
+  invalidConfigurationBlockMessage,
   mapPlayerProgress,
   preserveExerciseConfiguration,
   resolveRunnerConfiguration,
   sessionExerciseTransportAttrs,
 } from "@/lib/sessions/player-v2";
+import { resolveReactionTimeRuntime } from "@/lib/tests/reaction-time/runtime-config";
+
+const CLIENT_SIDE_SLUGS = [
+  "reaction-time",
+  "peripheral-vision",
+  "visual-memory",
+  "visual-tracking",
+  "football-visual-scanning",
+  "sequential-visual-search",
+] as const;
+
+describe("invalidConfigurationBlockMessage", () => {
+  it("blocks every client-side exercise when the server reports invalid", () => {
+    for (const slug of CLIENT_SIDE_SLUGS) {
+      expect(invalidConfigurationBlockMessage(slug, "invalid")).toBe(
+        INVALID_CONFIGURATION_BLOCK_MESSAGE,
+      );
+    }
+  });
+
+  it("does not block absent (legacy) or valid snapshots", () => {
+    for (const slug of CLIENT_SIDE_SLUGS) {
+      expect(invalidConfigurationBlockMessage(slug, "absent")).toBeNull();
+      expect(invalidConfigurationBlockMessage(slug, "valid")).toBeNull();
+    }
+  });
+
+  it("leaves server-authoritative runners to render their own invalid state", () => {
+    expect(invalidConfigurationBlockMessage("digit-memory", "invalid")).toBeNull();
+    expect(invalidConfigurationBlockMessage("dual-target-tracking", "invalid")).toBeNull();
+  });
+
+  it("covers projections the client resolver would otherwise accept", () => {
+    // Partial snapshot → projection null → resolver alone would run legacy Medium.
+    expect(resolveReactionTimeRuntime(null).ok).toBe(true);
+    // In-range params edited without rehash still parse client-side.
+    const edited = resolveReactionTimeRuntime({
+      slug: "reaction-time",
+      schema_version: 1,
+      exercise_version: "1.0.0",
+      scoring_version: "reaction-time-1",
+      difficulty: "medium",
+      parameters: { attempts: 6, min_delay_ms: 900, max_delay_ms: 2_000 },
+      configuration_hash: "0".repeat(64),
+      resolved_at: "2026-12-11T00:00:00+00:00",
+    } as SessionExerciseConfigurationResponse);
+    expect(edited.ok).toBe(true);
+    // Hence the runner-level block on server status.
+    expect(invalidConfigurationBlockMessage("reaction-time", "invalid")).not.toBeNull();
+  });
+});
 
 const PUBLIC_CONFIGURATION_KEYS = [
   "slug",

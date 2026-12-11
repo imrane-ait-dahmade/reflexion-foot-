@@ -7,6 +7,7 @@
  */
 
 import type {
+  ExerciseConfigurationStatus,
   ExerciseDifficulty,
   SessionExerciseConfigurationResponse,
 } from "@/lib/api/types";
@@ -95,15 +96,24 @@ function validateLevels(value: unknown): number[] | string {
   return levels;
 }
 
+export const DIGIT_MEMORY_INVALID_STATUS_ERROR =
+  "La configuration enregistrée pour cet exercice est invalide.";
+
 /**
  * Resolve presentation params from a public snapshot projection.
  *
+ * - status `invalid` → rejected, even when the projection is `null`
  * - `null` / `undefined` → legacy historical constants
  * - present snapshot → strict validation; never silent fallback
  */
 export function resolveDigitMemoryRuntime(
   configuration: SessionExerciseConfigurationResponse | null | undefined,
+  status?: ExerciseConfigurationStatus,
 ): DigitMemoryRuntimeResolution {
+  if (status === "invalid") {
+    return reject(DIGIT_MEMORY_INVALID_STATUS_ERROR);
+  }
+
   if (configuration == null) {
     return {
       ok: true,
@@ -183,6 +193,17 @@ export function resolveDigitMemoryRuntime(
     difficulty: configuration.difficulty,
     params: { levels, visibleMs, gapMs },
   };
+}
+
+/**
+ * Whether the runner may create the server attempt for Digit Memory.
+ * A known-invalid configuration must be shown as blocked before any start call.
+ */
+export function canLaunchDigitMemory(
+  configuration: SessionExerciseConfigurationResponse | null | undefined,
+  status?: ExerciseConfigurationStatus,
+): boolean {
+  return resolveDigitMemoryRuntime(configuration, status).ok;
 }
 
 /** Explicit snake_case → camelCase mapping for coach-configurable params. */

@@ -17,11 +17,21 @@ from app.core.security import (
     decode_player_session_token,
     verify_secret,
 )
+from app.modules.cognitive_engines.application.digit_configuration import (
+    DIGIT_MEMORY_SLUG,
+    resolve_digit_memory_configuration,
+)
+from app.modules.cognitive_engines.application.dual_configuration import (
+    DUAL_TARGET_SLUG,
+    resolve_dual_target_configuration,
+)
 from app.modules.players.application.credentials import normalize_access_code
 from app.modules.players.infrastructure.models import PlayerCredential
 from app.modules.results.infrastructure.models import TestAttempt, TestResult
 from app.modules.test_sessions.application.configuration_projection import (
+    INVALID_CONFIGURATION_DETAIL,
     project_session_exercise_configuration,
+    session_exercise_configuration_status,
 )
 from app.modules.test_sessions.application.schemas import (
     CompleteExerciseRequest,
@@ -205,14 +215,19 @@ async def get_progress(
             completed_count += 1
         elif current is None:
             current = ex.display_order
+        slug = ex.cognitive_test.slug if ex.cognitive_test else ""
         items.append(
             PlayerExerciseProgressItem(
                 session_exercise_id=ex.id,
                 cognitive_test_id=ex.cognitive_test_id,
                 display_order=ex.display_order,
-                slug=ex.cognitive_test.slug if ex.cognitive_test else "",
+                slug=slug,
                 name=ex.cognitive_test.name if ex.cognitive_test else "",
                 configuration=project_session_exercise_configuration(ex.configuration),
+                configuration_status=session_exercise_configuration_status(
+                    ex.configuration,
+                    expected_slug=slug,
+                ),
                 attempt_status=(_val(attempt.status) if attempt is not None else None),  # type: ignore[arg-type]
                 completed=completed,
             )
@@ -268,6 +283,19 @@ async def start_exercise(
             session_id=session_id,
             session_player_id=session_player_id,
         )
+
+    # An invalid snapshot must never leave an attempt behind.
+    target_slug = target.cognitive_test.slug if target.cognitive_test is not None else None
+    if target_slug == DIGIT_MEMORY_SLUG:
+        resolve_digit_memory_configuration(target.configuration)
+    elif target_slug == DUAL_TARGET_SLUG:
+        resolve_dual_target_configuration(target.configuration)
+    elif (
+        target_slug is not None
+        and session_exercise_configuration_status(target.configuration, expected_slug=target_slug)
+        == "invalid"
+    ):
+        raise ValidationError(INVALID_CONFIGURATION_DETAIL)
 
     session.add(
         TestAttempt(

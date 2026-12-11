@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  CSRF_COOKIE,
+  CSRF_HEADER,
   STAFF_ACCESS_COOKIE,
+  STAFF_API_HEADER,
   STAFF_REFRESH_COOKIE,
 } from "@/lib/auth-bff/constants";
 import type { TokenResponse } from "@/lib/api/types";
@@ -9,10 +12,14 @@ import {
   applyStaffAuthCookiesToResponse,
   clearStaffAuthCookiesOnResponse,
   mergeStaffCookiesIntoRequestHeader,
+  stripStaffCookiesFromRequestHeader,
 } from "@/lib/server/auth/response-cookies";
+import { getServerFastApiBaseUrl } from "@/lib/server/backend/config";
+
+const LOGIN_PATH = "/coach/login";
 
 function isPublicCoachAuth(pathname: string) {
-  return pathname === "/coach/login";
+  return pathname === LOGIN_PATH;
 }
 
 function isCoachArea(pathname: string) {
@@ -24,9 +31,24 @@ function isCoachArea(pathname: string) {
 }
 
 function loginRedirect(request: NextRequest, nextPath: string) {
-  const loginUrl = new URL("/coach/login", request.url);
-  loginUrl.searchParams.set("next", nextPath);
+  const loginUrl = new URL(LOGIN_PATH, request.url);
+  // Never point the login page back at itself (redirect loop).
+  if (nextPath.startsWith("/") && !nextPath.startsWith(LOGIN_PATH)) {
+    loginUrl.searchParams.set("next", nextPath);
+  }
   return NextResponse.redirect(loginUrl);
+}
+
+/** Render the requested public page with every auth cookie removed (request + response). */
+function continueWithoutStaffCookies(request: NextRequest) {
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set(
+    "cookie",
+    stripStaffCookiesFromRequestHeader(request.headers.get("cookie")),
+  );
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  clearStaffAuthCookiesOnResponse(response);
+  return response;
 }
 
 function redirectWithStaffCookies(
@@ -39,25 +61,12 @@ function redirectWithStaffCookies(
   return response;
 }
 
-/**
- * Silent refresh when access cookie is gone but refresh cookie remains.
- * Cookies are mutated only on NextResponse (never from a Server Component).
- */
-async function trySilentStaffRefresh(request: NextRequest): Promise<
-  | { kind: "refreshed"; tokens: TokenResponse }
-  | { kind: "cleared"; response: NextResponse }
-  | { kind: "missing" }
-> {
+async function trySilentStaffRefresh(
+  request: NextRequest,
+): Promise<TokenResponse | null> {
   const refresh = request.cookies.get(STAFF_REFRESH_COOKIE)?.value;
-  if (!refresh) return { kind: "missing" };
-
-  const tokens = await refreshStaffTokensViaFastApi(refresh);
-  if (!tokens) {
-    const response = loginRedirect(request, request.nextUrl.pathname);
-    clearStaffAuthCookiesOnResponse(response);
-    return { kind: "cleared", response };
-  }
-  return { kind: "refreshed", tokens };
+  if (!refresh) return null;
+  return refreshStaffTokensViaFastApi(refresh);
 }
 
 function continueWithRefreshedCookies(
@@ -76,8 +85,57 @@ function continueWithRefreshedCookies(
   return response;
 }
 
+function sameToken(a: string, b: string) {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Staff `/api/v1/*` calls from the browser carry no token: the access JWT is
+ * read from the httpOnly cookie and forwarded as `Authorization`. Mutating
+ * calls must pass the CSRF double-submit check because they are now
+ * cookie-authenticated.
+ */
+function forwardStaffApi(request: NextRequest) {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const cookieToken = request.cookies.get(CSRF_COOKIE)?.value ?? "";
+    const headerToken = request.headers.get(CSRF_HEADER) ?? "";
+    if (!sameToken(cookieToken, headerToken)) {
+      return NextResponse.json(
+        { detail: "Invalid CSRF token", code: "csrf_error" },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
+  const headers = new Headers(request.headers);
+  headers.delete(STAFF_API_HEADER);
+  headers.delete("cookie");
+  headers.delete(CSRF_HEADER);
+  headers.delete("authorization");
+  const access = request.cookies.get(STAFF_ACCESS_COOKIE)?.value;
+  if (access) headers.set("authorization", `Bearer ${access}`);
+
+  const target = new URL(
+    `${request.nextUrl.pathname}${request.nextUrl.search}`,
+    `${getServerFastApiBaseUrl()}/`,
+  );
+  return NextResponse.rewrite(target, { request: { headers } });
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (pathname.startsWith("/api/v1/")) {
+    if (request.headers.get(STAFF_API_HEADER) === "1") {
+      return forwardStaffApi(request);
+    }
+    return NextResponse.next();
+  }
+
   const hasAccess = Boolean(request.cookies.get(STAFF_ACCESS_COOKIE)?.value);
   const hasRefresh = Boolean(request.cookies.get(STAFF_REFRESH_COOKIE)?.value);
   const hasStaffSession = hasAccess || hasRefresh;
@@ -94,34 +152,33 @@ export async function proxy(request: NextRequest) {
 
   // Logged-in coaches skip the public home without a database round-trip.
   if (pathname === "/" && hasStaffSession) {
-    if (!hasAccess && hasRefresh) {
-      const result = await trySilentStaffRefresh(request);
-      if (result.kind === "refreshed") {
-        return redirectWithStaffCookies(request, "/coach", result.tokens);
-      }
-      if (result.kind === "cleared") return result.response;
+    if (!hasAccess) {
+      const tokens = await trySilentStaffRefresh(request);
+      if (tokens) return redirectWithStaffCookies(request, "/coach", tokens);
+      return continueWithoutStaffCookies(request);
     }
     return NextResponse.redirect(new URL("/coach", request.url));
   }
 
-  if (isPublicCoachAuth(pathname) && hasStaffSession) {
+  // The login page never redirects to itself. An access cookie is validated by
+  // the page (requireCoach); a refresh-only session is rotated here, and a dead
+  // one is cleared before the form renders.
+  if (isPublicCoachAuth(pathname)) {
     if (!hasAccess && hasRefresh) {
-      const result = await trySilentStaffRefresh(request);
-      if (result.kind === "refreshed") {
-        return redirectWithStaffCookies(request, "/coach", result.tokens);
-      }
-      if (result.kind === "cleared") return result.response;
+      const tokens = await trySilentStaffRefresh(request);
+      if (tokens) return redirectWithStaffCookies(request, "/coach", tokens);
+      return continueWithoutStaffCookies(request);
     }
-    return NextResponse.redirect(new URL("/coach", request.url));
+    return NextResponse.next();
   }
 
   if (isCoachArea(pathname) && !hasAccess) {
     if (hasRefresh) {
-      const result = await trySilentStaffRefresh(request);
-      if (result.kind === "refreshed") {
-        return continueWithRefreshedCookies(request, result.tokens);
-      }
-      if (result.kind === "cleared") return result.response;
+      const tokens = await trySilentStaffRefresh(request);
+      if (tokens) return continueWithRefreshedCookies(request, tokens);
+      const response = loginRedirect(request, pathname);
+      clearStaffAuthCookiesOnResponse(response);
+      return response;
     }
     return loginRedirect(request, pathname);
   }
@@ -141,5 +198,6 @@ export const config = {
     "/tests/:path*",
     "/exercises",
     "/exercises/:path*",
+    "/api/v1/:path*",
   ],
 };

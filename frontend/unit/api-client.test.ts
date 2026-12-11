@@ -2,8 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@/lib/api/client";
 import { ApiError, isApiError } from "@/lib/api/errors";
 import { tokenStore } from "@/lib/api/token-store";
+import { CSRF_HEADER, STAFF_API_HEADER } from "@/lib/auth-bff/constants";
 
 const fetchMock = vi.fn();
+
+const USER = {
+  id: "1",
+  full_name: "Coach",
+  email: "c@example.com",
+  is_active: true,
+  roles: ["coach"],
+  permissions: [],
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+
+function stubBrowser() {
+  vi.stubGlobal("window", { location: { origin: "http://localhost:3000" } });
+  vi.stubGlobal("document", { cookie: "ccf_csrf=csrf-tok-1" });
+}
 
 describe("api client", () => {
   beforeEach(() => {
@@ -35,7 +52,7 @@ describe("api client", () => {
     expect(init.headers.Accept).toBe("application/json");
   });
 
-  it("serializes JSON bodies and attaches staff bearer tokens", async () => {
+  it("serializes JSON bodies and attaches staff bearer tokens server-side", async () => {
     tokenStore.setStaffTokens("access-abc", "refresh-xyz");
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ id: "u1" }), { status: 201 }),
@@ -55,6 +72,40 @@ describe("api client", () => {
       email: "a@b.com",
       password: "password1",
     });
+  });
+
+  it("browser staff calls are cookie-authenticated: no bearer, marker + CSRF", async () => {
+    stubBrowser();
+    tokenStore.setStaffTokens("leaked-access", "leaked-refresh");
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: "u1" }), { status: 201 }),
+    );
+
+    await apiRequest("/api/v1/users", {
+      method: "POST",
+      auth: "staff",
+      body: { email: "a@b.com" },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("http://localhost:3000/api/v1/users");
+    expect(init.headers.Authorization).toBeUndefined();
+    expect(init.headers[STAFF_API_HEADER]).toBe("1");
+    expect(init.headers[CSRF_HEADER]).toBe("csrf-tok-1");
+    expect(init.credentials).toBe("same-origin");
+  });
+
+  it("browser staff GET carries the marker without a CSRF header", async () => {
+    stubBrowser();
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    );
+
+    await apiRequest("/api/v1/sessions", { auth: "staff" });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers[STAFF_API_HEADER]).toBe("1");
+    expect(init.headers[CSRF_HEADER]).toBeUndefined();
   });
 
   it("maps FastAPI error bodies to ApiError", async () => {
@@ -87,34 +138,15 @@ describe("api client", () => {
     }
   });
 
-  it("refreshes staff access token once on 401 via BFF cookies", async () => {
-    tokenStore.setStaffTokens("old-access", "stale-refresh");
-    vi.stubGlobal("document", { cookie: "ccf_csrf=csrf-tok-1" });
+  it("refreshes the staff cookie session once on 401 via the BFF", async () => {
+    stubBrowser();
 
     fetchMock
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ detail: "expired" }), { status: 401 }),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            access_token: "new-access",
-            refresh_token: "new-refresh",
-            token_type: "bearer",
-            expires_in: 900,
-            user: {
-              id: "1",
-              full_name: "Coach",
-              email: "c@example.com",
-              is_active: true,
-              roles: ["coach"],
-              permissions: [],
-              created_at: "2026-01-01T00:00:00Z",
-              updated_at: "2026-01-01T00:00:00Z",
-            },
-          }),
-          { status: 200 },
-        ),
+        new Response(JSON.stringify({ user: USER }), { status: 200 }),
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ items: [] }), { status: 200 }),
@@ -127,15 +159,14 @@ describe("api client", () => {
     expect(data).toEqual({ items: [] });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain("/api/bff/auth/refresh");
-    expect(tokenStore.getStaffAccessToken()).toBe("new-access");
-    expect(tokenStore.getStaffRefreshToken()).toBe("new-refresh");
+    expect(tokenStore.getStaffAccessToken()).toBeNull();
     const lastInit = fetchMock.mock.calls[2][1];
-    expect(lastInit.headers.Authorization).toBe("Bearer new-access");
+    expect(lastInit.headers.Authorization).toBeUndefined();
+    expect(lastInit.headers[STAFF_API_HEADER]).toBe("1");
   });
 
   it("dedupes concurrent staff refresh attempts on parallel 401s", async () => {
-    tokenStore.setStaffTokens("old-access", "stale-refresh");
-    vi.stubGlobal("document", { cookie: "ccf_csrf=csrf-tok-1" });
+    stubBrowser();
 
     let refreshResolvers = 0;
     let sessionsHits = 0;
@@ -144,29 +175,11 @@ describe("api client", () => {
       if (url.includes("/api/bff/auth/refresh")) {
         refreshResolvers += 1;
         await new Promise((r) => setTimeout(r, 20));
-        return new Response(
-          JSON.stringify({
-            access_token: "shared-access",
-            refresh_token: "shared-refresh",
-            token_type: "bearer",
-            expires_in: 900,
-            user: {
-              id: "1",
-              full_name: "Coach",
-              email: "c@example.com",
-              is_active: true,
-              roles: ["coach"],
-              permissions: [],
-              created_at: "2026-01-01T00:00:00Z",
-              updated_at: "2026-01-01T00:00:00Z",
-            },
-          }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ user: USER }), { status: 200 });
       }
       if (url.includes("/api/v1/sessions")) {
         sessionsHits += 1;
-        // First wave of concurrent calls still use the expired access token.
+        // First wave of concurrent calls still hit an expired access cookie.
         if (sessionsHits <= 2) {
           return new Response(JSON.stringify({ detail: "expired" }), {
             status: 401,
@@ -185,7 +198,6 @@ describe("api client", () => {
     expect(a).toEqual({ items: [] });
     expect(b).toEqual({ items: [] });
     expect(refreshResolvers).toBe(1);
-    expect(tokenStore.getStaffAccessToken()).toBe("shared-access");
   });
 
   it("sends FormData without forcing JSON content-type", async () => {

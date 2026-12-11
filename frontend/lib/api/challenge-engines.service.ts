@@ -42,6 +42,7 @@ export type DualChallenge = {
   objects: number;
   durationMs: number;
   speed: number;
+  highlightMs: number;
   highlightIds: number[];
 };
 

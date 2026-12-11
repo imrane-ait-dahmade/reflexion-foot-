@@ -19,8 +19,13 @@ import { PeripheralVisionTest } from "@/components/tests/PeripheralVisionTest";
 import { ReactionTimeTest } from "@/components/tests/ReactionTimeTest";
 import { VisualMemoryTest } from "@/components/tests/VisualMemoryTest";
 import { VisualTrackingTest } from "@/components/tests/VisualTrackingTest";
-import type { SessionExerciseConfigurationResponse } from "@/lib/api/types";
+import type {
+  ExerciseConfigurationStatus,
+  SessionExerciseConfigurationResponse,
+} from "@/lib/api/types";
 import type { TestSlug } from "@/lib/db/types";
+import { canLaunchDigitMemory } from "@/lib/tests/digit-memory/runtime-config";
+import { canLaunchDualTarget } from "@/lib/tests/dual-target-tracking/runtime-config";
 import {
   getServerPlayerSession,
   loadPlayerSession,
@@ -29,8 +34,10 @@ import {
 import {
   fetchPlayerProgressV2,
   findProgressExercise,
+  invalidConfigurationBlockMessage,
   playerApiErrorMessage,
   resolveRunnerConfiguration,
+  resolveRunnerConfigurationStatus,
   sessionExerciseTransportAttrs,
   startExerciseBySlugV2,
 } from "@/lib/sessions/player-v2";
@@ -63,6 +70,8 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
   const [exerciseConfiguration, setExerciseConfiguration] = useState<
     SessionExerciseConfigurationResponse | null
   >(null);
+  const [configurationStatus, setConfigurationStatus] =
+    useState<ExerciseConfigurationStatus>("absent");
   const [, startTransition] = useTransition();
 
   useEffect(() => {
@@ -72,7 +81,10 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
       try {
         const data = await fetchPlayerProgressV2(stored.code);
         const exercise = findProgressExercise(data, testSlug);
-        setExerciseConfiguration(resolveRunnerConfiguration(data, testSlug));
+        const configuration = resolveRunnerConfiguration(data, testSlug);
+        const status = resolveRunnerConfigurationStatus(data, testSlug);
+        setExerciseConfiguration(configuration);
+        setConfigurationStatus(status);
 
         if (
           data.session.status === "completed" ||
@@ -97,6 +109,21 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
 
         if (data.nextExercise && data.nextExercise !== testSlug) {
           router.replace(`/play/${code}/${data.nextExercise}`);
+          return;
+        }
+
+        // Invalid snapshots render a blocking state; no attempt is created.
+        const invalidMessage = invalidConfigurationBlockMessage(testSlug, status);
+        if (invalidMessage) {
+          setBlocked(invalidMessage);
+          return;
+        }
+        if (
+          (testSlug === "digit-memory" &&
+            !canLaunchDigitMemory(configuration, status)) ||
+          (testSlug === "dual-target-tracking" &&
+            !canLaunchDualTarget(configuration, status))
+        ) {
           return;
         }
 
@@ -233,6 +260,7 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
         <DigitMemoryTest
           {...common}
           configuration={exerciseConfiguration}
+          configurationStatus={configurationStatus}
         />
       );
       break;
@@ -241,6 +269,8 @@ export function SessionTestRunner({ code, testSlug }: SessionTestRunnerProps) {
         <DualTargetTrackingTest
           {...common}
           sessionId={stored.sessionId}
+          configuration={exerciseConfiguration}
+          configurationStatus={configurationStatus}
         />
       );
       break;

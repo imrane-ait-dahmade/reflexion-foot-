@@ -1,6 +1,7 @@
 /**
  * Centralized FastAPI HTTP client (native fetch).
- * Auth: Bearer JWT for staff (`auth`) or player session (`player`).
+ * Auth: staff calls are cookie-authenticated through `proxy.ts` (the browser
+ * never holds the staff JWT); player calls send their session Bearer token.
  */
 
 import {
@@ -13,6 +14,7 @@ import {
   networkApiError,
 } from "@/lib/api/errors";
 import { tokenStore, type AuthScope } from "@/lib/api/token-store";
+import { CSRF_HEADER, STAFF_API_HEADER } from "@/lib/auth-bff/constants";
 
 export type ApiAuthMode = AuthScope | "none";
 
@@ -36,8 +38,13 @@ export type ApiRequestOptions = {
   skipRefreshRetry?: boolean;
 };
 
-function buildUrl(path: string, query?: ApiRequestOptions["query"]): string {
-  const base = getApiBaseUrl();
+function buildUrl(
+  path: string,
+  query?: ApiRequestOptions["query"],
+  sameOrigin = false,
+): string {
+  // Staff calls must stay same-origin so proxy.ts can attach the cookie JWT.
+  const base = sameOrigin && typeof window !== "undefined" ? "" : getApiBaseUrl();
   const normalized = path.startsWith("/") ? path : `/${path}`;
   const origin =
     base ||
@@ -89,31 +96,31 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
-let refreshInFlight: Promise<string | null> | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
 
-/**
- * Rotate staff access via Auth BFF cookies (not localStorage refresh body).
- * Avoids FastAPI refresh-token reuse revocation when proxy already rotated
- * the httpOnly cookie ahead of a stale localStorage refresh token.
- */
-async function refreshStaffAccessToken(): Promise<string | null> {
+/** Rotate the staff httpOnly cookies via the Auth BFF; true when refreshed. */
+async function refreshStaffSession(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
     try {
       // Dynamic import keeps auth-bff client out of pure server bundles when unused.
       const { authBffClient } = await import("@/lib/api/auth-bff.client");
-      const session = await authBffClient.refresh();
-      return session.access_token;
+      await authBffClient.refresh();
+      return true;
     } catch {
       tokenStore.clearStaffTokens();
-      return null;
+      return false;
     } finally {
       refreshInFlight = null;
     }
   })();
 
   return refreshInFlight;
+}
+
+function isMutating(method: string) {
+  return method !== "GET";
 }
 
 export async function apiRequest<T>(
@@ -138,15 +145,27 @@ export async function apiRequest<T>(
     ...extraHeaders,
   };
 
+  const staffViaCookie =
+    auth === "staff" && accessToken === undefined && typeof window !== "undefined";
+
   const token =
-    accessToken === undefined
-      ? auth === "none"
-        ? null
-        : tokenStore.getAccessToken(auth)
-      : accessToken;
+    accessToken !== undefined
+      ? accessToken
+      : auth === "player"
+        ? tokenStore.getAccessToken("player")
+        : auth === "staff" && !staffViaCookie
+          ? tokenStore.getAccessToken("staff")
+          : null;
 
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  if (staffViaCookie) {
+    headers[STAFF_API_HEADER] = "1";
+    if (isMutating(method)) {
+      const { ensureCsrf } = await import("@/lib/auth-bff/csrf-client");
+      headers[CSRF_HEADER] = await ensureCsrf();
+    }
   }
 
   let requestBody: BodyInit | undefined;
@@ -162,11 +181,12 @@ export async function apiRequest<T>(
   try {
     let response: Response;
     try {
-      response = await fetch(buildUrl(path, query), {
+      response = await fetch(buildUrl(path, query, staffViaCookie), {
         method,
         headers,
         body: requestBody,
         signal: abortSignal,
+        ...(staffViaCookie ? { credentials: "same-origin" as const } : {}),
       });
     } catch (cause) {
       throw networkApiError(cause);
@@ -180,13 +200,9 @@ export async function apiRequest<T>(
       !path.includes("/auth/login") &&
       !path.includes("/api/bff/auth/refresh")
     ) {
-      const next = await refreshStaffAccessToken();
-      if (next) {
-        return apiRequest<T>(path, {
-          ...options,
-          accessToken: next,
-          skipRefreshRetry: true,
-        });
+      const refreshed = await refreshStaffSession();
+      if (refreshed) {
+        return apiRequest<T>(path, { ...options, skipRefreshRetry: true });
       }
     }
 

@@ -30,17 +30,23 @@ function publicUnit(message: string) {
   return digest.readUInt32BE(0) / 0x100000000;
 }
 
-export function createOrbs(sessionId: string, level: number): Orb[] {
-  const config = dualLevel(level);
-  if (!config) throw new Error("Niveau inconnu.");
-  return Array.from({ length: config.objects }, (_, id) => {
+export function createOrbs(
+  sessionId: string,
+  level: number,
+  spec?: { objects: number; speed: number },
+): Orb[] {
+  const fallback = dualLevel(level);
+  const objects = spec?.objects ?? fallback?.objects;
+  const speed = spec?.speed ?? fallback?.speed;
+  if (objects == null || speed == null) throw new Error("Niveau inconnu.");
+  return Array.from({ length: objects }, (_, id) => {
     const angle = publicUnit(`${sessionId}:dual-angle:${level}:${id}`) * Math.PI * 2;
     return {
       id,
       x: ORB_RADIUS + publicUnit(`${sessionId}:dual-x:${level}:${id}`) * (1 - ORB_RADIUS * 2),
       y: ORB_RADIUS + publicUnit(`${sessionId}:dual-y:${level}:${id}`) * (1 - ORB_RADIUS * 2),
-      vx: Math.cos(angle) * config.speed,
-      vy: Math.sin(angle) * config.speed,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
     };
   });
 }
