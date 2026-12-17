@@ -7,6 +7,7 @@ import {
   STAFF_REFRESH_COOKIE,
 } from "@/lib/auth-bff/constants";
 import type { TokenResponse } from "@/lib/api/types";
+import { accessTokenLooksUnusable } from "@/lib/server/auth/access-token";
 import { refreshStaffTokensViaFastApi } from "@/lib/server/auth/refresh-tokens";
 import {
   applyStaffAuthCookiesToResponse,
@@ -30,10 +31,21 @@ function isCoachArea(pathname: string) {
   );
 }
 
+/** Reject login (and open-redirect) targets for the `next` query param. */
+function isSafePostLoginPath(path: string) {
+  return (
+    path.startsWith("/") &&
+    !path.startsWith("//") &&
+    path !== LOGIN_PATH &&
+    !path.startsWith(`${LOGIN_PATH}/`) &&
+    !path.startsWith(`${LOGIN_PATH}?`)
+  );
+}
+
 function loginRedirect(request: NextRequest, nextPath: string) {
   const loginUrl = new URL(LOGIN_PATH, request.url);
-  // Never point the login page back at itself (redirect loop).
-  if (nextPath.startsWith("/") && !nextPath.startsWith(LOGIN_PATH)) {
+  // Never point the login page back at itself (redirect loop / ?next=/coach/login).
+  if (isSafePostLoginPath(nextPath)) {
     loginUrl.searchParams.set("next", nextPath);
   }
   return NextResponse.redirect(loginUrl);
@@ -126,6 +138,22 @@ function forwardStaffApi(request: NextRequest) {
   return NextResponse.rewrite(target, { request: { headers } });
 }
 
+/**
+ * Presence alone is not enough: an expired or garbage access cookie used to
+ * make the login page bounce to /coach (and back). Treat those as missing so
+ * we refresh or clear instead.
+ */
+function readStaffSessionFlags(request: NextRequest) {
+  const accessValue = request.cookies.get(STAFF_ACCESS_COOKIE)?.value;
+  const refreshValue = request.cookies.get(STAFF_REFRESH_COOKIE)?.value;
+  const hasUsableAccess = Boolean(
+    accessValue && !accessTokenLooksUnusable(accessValue),
+  );
+  const hasStaleAccess = Boolean(accessValue) && !hasUsableAccess;
+  const hasRefresh = Boolean(refreshValue);
+  return { hasUsableAccess, hasStaleAccess, hasRefresh };
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -136,9 +164,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const hasAccess = Boolean(request.cookies.get(STAFF_ACCESS_COOKIE)?.value);
-  const hasRefresh = Boolean(request.cookies.get(STAFF_REFRESH_COOKIE)?.value);
-  const hasStaffSession = hasAccess || hasRefresh;
+  const { hasUsableAccess, hasStaleAccess, hasRefresh } =
+    readStaffSessionFlags(request);
+  const hasStaffSession = hasUsableAccess || hasRefresh || hasStaleAccess;
 
   // Free tests are disabled — players must join with a session code.
   if (
@@ -152,7 +180,7 @@ export async function proxy(request: NextRequest) {
 
   // Logged-in coaches skip the public home without a database round-trip.
   if (pathname === "/" && hasStaffSession) {
-    if (!hasAccess) {
+    if (!hasUsableAccess) {
       const tokens = await trySilentStaffRefresh(request);
       if (tokens) return redirectWithStaffCookies(request, "/coach", tokens);
       return continueWithoutStaffCookies(request);
@@ -160,22 +188,33 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/coach", request.url));
   }
 
-  // The login page never redirects to itself. An access cookie is validated by
-  // the page (requireCoach); a refresh-only session is rotated here, and a dead
-  // one is cleared before the form renders.
+  // Login must always render (or send a *valid* session to /coach). Never
+  // redirect login → login, and always clear dead cookies before the form.
   if (isPublicCoachAuth(pathname)) {
-    if (!hasAccess && hasRefresh) {
+    if (hasUsableAccess) {
+      // Unexpired JWT: page (requireCoach) confirms roles / revocation.
+      return NextResponse.next();
+    }
+    if (hasRefresh) {
       const tokens = await trySilentStaffRefresh(request);
       if (tokens) return redirectWithStaffCookies(request, "/coach", tokens);
+      return continueWithoutStaffCookies(request);
+    }
+    if (hasStaleAccess) {
       return continueWithoutStaffCookies(request);
     }
     return NextResponse.next();
   }
 
-  if (isCoachArea(pathname) && !hasAccess) {
+  if (isCoachArea(pathname) && !hasUsableAccess) {
     if (hasRefresh) {
       const tokens = await trySilentStaffRefresh(request);
       if (tokens) return continueWithRefreshedCookies(request, tokens);
+      const response = loginRedirect(request, pathname);
+      clearStaffAuthCookiesOnResponse(response);
+      return response;
+    }
+    if (hasStaleAccess) {
       const response = loginRedirect(request, pathname);
       clearStaffAuthCookiesOnResponse(response);
       return response;

@@ -20,8 +20,20 @@ import { proxy } from "@/proxy";
 
 const fetchMock = vi.fn();
 
+function unsignedJwt(payload: Record<string, unknown>) {
+  const header = Buffer.from(
+    JSON.stringify({ alg: "none", typ: "JWT" }),
+  ).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${header}.${body}.sig`;
+}
+
+function liveAccessToken() {
+  return unsignedJwt({ exp: Math.floor(Date.now() / 1000) + 900 });
+}
+
 const TOKENS = {
-  access_token: "acc-1",
+  access_token: liveAccessToken(),
   refresh_token: "ref-1",
   token_type: "bearer",
   expires_in: 900,
@@ -183,14 +195,68 @@ describe("logout → /coach → login, without redirect loop", () => {
     );
   });
 
-  it("login page with an access cookie lets the page validate it (no redirect to /coach)", async () => {
+  it("login page with a still-valid access cookie lets the page validate it (no redirect)", async () => {
     const response = await proxy(
       request("/coach/login", undefined, {
-        headers: { cookie: `${STAFF_ACCESS_COOKIE}=maybe-invalid` },
+        headers: { cookie: `${STAFF_ACCESS_COOKIE}=${liveAccessToken()}` },
       }),
     );
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("login page with a garbage access cookie clears it and renders (no bounce to /coach)", async () => {
+    const jar = new BrowserJar();
+    const stale = NextResponse.json({});
+    stale.cookies.set(
+      STAFF_ACCESS_COOKIE,
+      "garbage-token",
+      authCookieOptions(STAFF_ACCESS_COOKIE),
+    );
+    jar.apply(stale);
+
+    const response = await proxy(request("/coach/login", jar));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    jar.apply(response);
+    expect(jar.has(STAFF_ACCESS_COOKIE)).toBe(false);
+    expect(response.headers.get("x-middleware-request-cookie") ?? "").not.toContain(
+      STAFF_ACCESS_COOKIE,
+    );
+  });
+
+  it("login page with expired access + dead refresh clears cookies once (no self-redirect loop)", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "revoked" }), { status: 401 }),
+    );
+    const jar = new BrowserJar();
+    const stale = NextResponse.json({});
+    stale.cookies.set(
+      STAFF_ACCESS_COOKIE,
+      unsignedJwt({ exp: Math.floor(Date.now() / 1000) - 120 }),
+      authCookieOptions(STAFF_ACCESS_COOKIE),
+    );
+    stale.cookies.set(
+      STAFF_REFRESH_COOKIE,
+      "dead-refresh",
+      authCookieOptions(STAFF_REFRESH_COOKIE),
+    );
+    jar.apply(stale);
+
+    // First hit: refresh fails, cookies cleared, form renders (status 200).
+    const first = await proxy(request("/coach/login?next=%2Fcoach%2Flogin", jar));
+    expect(first.status).toBe(200);
+    expect(first.headers.get("location")).toBeNull();
+    jar.apply(first);
+    expect(jar.has(STAFF_ACCESS_COOKIE)).toBe(false);
+    expect(jar.has(STAFF_REFRESH_COOKIE)).toBe(false);
+
+    // Second hit: still renders, no further refresh call, no redirect.
+    const second = await proxy(request("/coach/login", jar));
+    expect(second.status).toBe(200);
+    expect(second.headers.get("location")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("never builds a login redirect whose next is the login page", async () => {
@@ -202,6 +268,7 @@ describe("logout → /coach → login, without redirect loop", () => {
     );
     expect(response.status).toBe(307);
     const location = new URL(response.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/coach/login");
     expect(location.searchParams.get("next")).toBe("/coach");
     const jar = new BrowserJar();
     jar.apply(response);
