@@ -17,11 +17,14 @@ type PageProps = {
 export default async function CoachLoginPage({ searchParams }: PageProps) {
   const { next } = await searchParams;
   const coachAuth = await requireCoach();
+  // Never bounce login → login via ?next=/coach/login (or a login subpath).
   const destination =
     next &&
     next.startsWith("/") &&
     !next.startsWith("//") &&
-    !next.startsWith("/coach/login")
+    next !== "/coach/login" &&
+    !next.startsWith("/coach/login/") &&
+    !next.startsWith("/coach/login?")
       ? next
       : "/coach";
   if (coachAuth) redirect(destination);

@@ -13,7 +13,9 @@ function safeCoachDestination(path: string) {
   if (
     path.startsWith("/") &&
     !path.startsWith("//") &&
-    !path.startsWith("/coach/login")
+    path !== "/coach/login" &&
+    !path.startsWith("/coach/login/") &&
+    !path.startsWith("/coach/login?")
   ) {
     return path;
   }

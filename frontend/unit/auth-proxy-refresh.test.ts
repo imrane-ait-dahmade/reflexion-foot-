@@ -15,6 +15,22 @@ import { NextResponse } from "next/server";
 
 const fetchMock = vi.fn();
 
+function unsignedJwt(payload: Record<string, unknown>) {
+  const header = Buffer.from(
+    JSON.stringify({ alg: "none", typ: "JWT" }),
+  ).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${header}.${body}.sig`;
+}
+
+function liveAccessToken() {
+  return unsignedJwt({ exp: Math.floor(Date.now() / 1000) + 900 });
+}
+
+function expiredAccessToken() {
+  return unsignedJwt({ exp: Math.floor(Date.now() / 1000) - 60 });
+}
+
 function makeTokens(access = "access-2", refresh = "refresh-2") {
   return {
     access_token: access,
@@ -118,12 +134,31 @@ describe("proxy silent refresh", () => {
     expect(response.headers.get("location")).toContain("next=%2Fcoach");
   });
 
-  it("allows coach pages when access cookie is present", async () => {
+  it("allows coach pages when a still-valid access cookie is present", async () => {
     const response = await proxy(
-      coachRequest("/coach", `${STAFF_ACCESS_COOKIE}=live-access`),
+      coachRequest("/coach", `${STAFF_ACCESS_COOKIE}=${liveAccessToken()}`),
     );
     expect(response.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("treats garbage/expired access as missing and redirects to login (clears cookies)", async () => {
+    const response = await proxy(
+      coachRequest("/coach", `${STAFF_ACCESS_COOKIE}=not-a-jwt`),
+    );
+    expect(response.status).toBe(307);
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/coach/login");
+    expect(location.searchParams.get("next")).toBe("/coach");
+    expect(response.cookies.get(STAFF_ACCESS_COOKIE)?.value ?? "").toBe("");
+
+    const expired = await proxy(
+      coachRequest("/coach", `${STAFF_ACCESS_COOKIE}=${expiredAccessToken()}`),
+    );
+    expect(expired.status).toBe(307);
+    expect(new URL(expired.headers.get("location") ?? "").pathname).toBe(
+      "/coach/login",
+    );
   });
 
   it("silently refreshes when access is missing but refresh is valid", async () => {
